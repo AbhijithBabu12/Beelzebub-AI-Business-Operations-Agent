@@ -2,8 +2,11 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     String,
     UniqueConstraint,
     Uuid,
@@ -21,6 +24,15 @@ class BusinessMembership(Base):
             "business_id",
             "user_id",
             name="uq_business_membership",
+        ),
+        CheckConstraint(
+            "role IN ('OWNER', 'ADMIN', 'MANAGER', 'STAFF')",
+            name="ck_business_membership_valid_role",
+        ),
+        Index(
+            "ix_business_memberships_user_business",
+            "user_id",
+            "business_id",
         ),
     )
 
@@ -47,7 +59,13 @@ class BusinessMembership(Base):
     role: Mapped[str] = mapped_column(
         String(30),
         nullable=False,
-        default="member",
+        default="STAFF",
+    )
+
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
     )
 
     created_at: Mapped[datetime] = mapped_column(

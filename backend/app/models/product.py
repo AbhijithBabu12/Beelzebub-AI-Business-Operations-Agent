@@ -4,8 +4,11 @@ from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
+    Index,
     Numeric,
     String,
     UniqueConstraint,
@@ -25,6 +28,44 @@ class Product(Base):
             "sku",
             name="uq_product_business_sku",
         ),
+        UniqueConstraint(
+            "business_id",
+            "id",
+            name="uq_product_business_id_id",
+        ),
+        ForeignKeyConstraint(
+            ["business_id", "category_id"],
+            ["product_categories.business_id", "product_categories.id"],
+            ondelete="RESTRICT",
+            name="fk_products_business_category",
+        ),
+        ForeignKeyConstraint(
+            ["business_id", "preferred_supplier_id"],
+            ["suppliers.business_id", "suppliers.id"],
+            ondelete="RESTRICT",
+            name="fk_products_business_preferred_supplier",
+        ),
+        CheckConstraint(
+            "unit_cost IS NULL OR unit_cost >= 0",
+            name="ck_product_unit_cost_nonnegative",
+        ),
+        CheckConstraint(
+            "selling_price IS NULL OR selling_price >= 0",
+            name="ck_product_selling_price_nonnegative",
+        ),
+        CheckConstraint(
+            "reorder_point >= 0",
+            name="ck_product_reorder_point_nonnegative",
+        ),
+        CheckConstraint(
+            "target_stock_quantity >= reorder_point",
+            name="ck_product_target_gte_reorder_point",
+        ),
+        Index(
+            "ix_products_business_category",
+            "business_id",
+            "category_id",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -42,7 +83,12 @@ class Product(Base):
 
     category_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("product_categories.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    preferred_supplier_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
         nullable=True,
         index=True,
     )

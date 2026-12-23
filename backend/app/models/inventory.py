@@ -2,11 +2,12 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import CheckConstraint
-
 from sqlalchemy import (
+    CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
+    Index,
     Numeric,
     String,
     UniqueConstraint,
@@ -25,6 +26,11 @@ class InventoryLocation(Base):
             "business_id",
             "name",
             name="uq_inventory_location_business_name",
+        ),
+        UniqueConstraint(
+            "business_id",
+            "id",
+            name="uq_inventory_location_business_id_id",
         ),
     )
 
@@ -65,27 +71,38 @@ class InventoryLocation(Base):
 class InventoryStock(Base):
     __tablename__ = "inventory_stock"
 
-    
     __table_args__ = (
-    UniqueConstraint(
-        "business_id",
-        "product_id",
-        "location_id",
-        name="uq_inventory_stock_product_location",
-    ),
-    CheckConstraint(
-        "quantity_on_hand >= 0",
-        name="ck_inventory_stock_quantity_nonnegative",
-    ),
-    CheckConstraint(
-        "quantity_reserved >= 0",
-        name="ck_inventory_stock_reserved_nonnegative",
-    ),
-    CheckConstraint(
-        "quantity_reserved <= quantity_on_hand",
-        name="ck_inventory_stock_reserved_lte_on_hand",
-    ),
-)
+        UniqueConstraint(
+            "business_id",
+            "product_id",
+            "location_id",
+            name="uq_inventory_stock_product_location",
+        ),
+        ForeignKeyConstraint(
+            ["business_id", "product_id"],
+            ["products.business_id", "products.id"],
+            ondelete="CASCADE",
+            name="fk_inventory_stock_business_product",
+        ),
+        ForeignKeyConstraint(
+            ["business_id", "location_id"],
+            ["inventory_locations.business_id", "inventory_locations.id"],
+            ondelete="CASCADE",
+            name="fk_inventory_stock_business_location",
+        ),
+        CheckConstraint(
+            "quantity_on_hand >= 0",
+            name="ck_inventory_stock_quantity_nonnegative",
+        ),
+        CheckConstraint(
+            "quantity_reserved >= 0",
+            name="ck_inventory_stock_reserved_nonnegative",
+        ),
+        CheckConstraint(
+            "quantity_reserved <= quantity_on_hand",
+            name="ck_inventory_stock_reserved_lte_on_hand",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
@@ -102,14 +119,12 @@ class InventoryStock(Base):
 
     product_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("products.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
 
     location_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("inventory_locations.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -132,16 +147,36 @@ class InventoryStock(Base):
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
-    
+
+
 class InventoryMovement(Base):
     __tablename__ = "inventory_movements"
 
     __table_args__ = (
-    CheckConstraint(
-        "quantity_change <> 0",
-        name="ck_inventory_movement_nonzero_quantity",
-    ),
+        ForeignKeyConstraint(
+            ["business_id", "product_id"],
+            ["products.business_id", "products.id"],
+            ondelete="RESTRICT",
+            name="fk_inventory_movements_business_product",
+        ),
+        ForeignKeyConstraint(
+            ["business_id", "location_id"],
+            ["inventory_locations.business_id", "inventory_locations.id"],
+            ondelete="RESTRICT",
+            name="fk_inventory_movements_business_location",
+        ),
+        CheckConstraint(
+            "quantity_change <> 0",
+            name="ck_inventory_movement_nonzero_quantity",
+        ),
+        Index(
+            "ix_inventory_movements_business_product_created",
+            "business_id",
+            "product_id",
+            "created_at",
+        ),
     )
+
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
         primary_key=True,
@@ -157,14 +192,12 @@ class InventoryMovement(Base):
 
     product_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("products.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
 
     location_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("inventory_locations.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
@@ -192,6 +225,13 @@ class InventoryMovement(Base):
     notes: Mapped[str | None] = mapped_column(
         String(500),
         nullable=True,
+    )
+
+    performed_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
 
     created_at: Mapped[datetime] = mapped_column(

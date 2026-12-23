@@ -22,6 +22,11 @@ class ProductCategory(Base):
             "name",
             name="uq_product_category_business_name",
         ),
+        UniqueConstraint(
+            "business_id",
+            "id",
+            name="uq_product_category_business_id_id",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
