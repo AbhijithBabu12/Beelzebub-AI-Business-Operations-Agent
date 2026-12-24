@@ -230,27 +230,18 @@ def extract_intent_with_local_llm(
 
 
 def _briefing_prompt(user_request: str, structured_summary: dict) -> str:
-    intent = structured_summary.get("intent", "general_operations_brief")
-    if intent in {"general_operations_brief", "inventory_check", "overdue_invoices"} and not structured_summary.get("plan"):
-        return (
-            "You are Beelzebub, a helpful AI business operations assistant speaking directly to the business owner. "
-            "Answer the owner's question in clear, plain, conversational English using ONLY the verified facts below. "
-            "Do NOT output raw dictionary keys like 'Plan: None', 'Verification Notes', or 'Approval Request Count: 0'. "
-            "Name specific products (with SKU), explain what needs attention right now, and give clear next actions "
-            "(such as which tab to open: 'Inventory & Suppliers', 'Approvals & POs', or 'Invoices').\n\n"
-            f"Owner asked: {user_request}\n"
-            f"Verified business snapshot: {structured_summary}"
-        )
-
+    currency = structured_summary.get("currency_code") or "AED"
+    verified_bullets = _deterministic_briefing(structured_summary)
     return (
-        "You are Beelzebub, an executive business operations assistant. "
-        "Write a short, crisp 3-5 bullet summary in plain English using ONLY the verified numbers below. "
-        "Format currency to 2 decimal places (e.g. AED 9,631.13). "
-        "Focus on key purchasing decisions, lead-time vs price trade-offs, demand/lead-time stockout warnings, "
-        "excluded items (with product names), overdue invoice cash-flow alerts, and remind the owner that draft POs "
-        "await approval in Approvals & POs. Do NOT invent numbers or output 'None' placeholders.\n\n"
-        f"Owner request: {user_request}\n"
-        f"Verified operational data: {structured_summary}"
+        "You are Beelzebub, a clear and practical business operations assistant speaking to the business owner.\n"
+        "Present the verified facts below as clean, readable Markdown bullet points (`- **Section:** ...`).\n"
+        "Rules:\n"
+        "- Keep EVERY product name, SKU, supplier name, price, MOQ, lead time, and count EXACTLY as stated.\n"
+        f"- Format money clearly with {currency}.\n"
+        "- Keep it concise (4-6 bullets total), friendly, and plain English.\n"
+        "- Do NOT add disclaimers, raw variable names, or invent any extra items or prices.\n\n"
+        f"Owner question: {user_request}\n\n"
+        f"Verified facts:\n{verified_bullets}"
     )
 
 
@@ -323,12 +314,25 @@ def _deterministic_briefing(summary: dict) -> str:
             f"- **Missing Suppliers:** {', '.join(missing_sup)} have no active supplier offer yet—add a supplier & price offer in **Inventory & Suppliers** so Beelzebub can include them in purchase plans."
         )
 
+    supplier_options = summary.get("available_supplier_options", [])
+    saved_budget = summary.get("saved_purchasing_budget")
+    currency_code = summary.get("currency_code") or "AED"
+
+    if supplier_options and not summary.get("plan"):
+        option_summaries = []
+        for entry in supplier_options:
+            offer_bits = ", ".join(
+                f"{o['supplier']} ({currency_code} {float(o['unit_price']):,.2f}, MOQ {o['moq']}, {o['lead_time_days']}d lead)"
+                for o in entry.get("offers", [])
+            )
+            option_summaries.append(f"{entry['product']}: {offer_bits}")
+        parts.append(
+            f"- **Supplier Offers Available:** {'; '.join(option_summaries)}."
+        )
+
     demand_warnings = summary.get("demand_warnings", [])
     if demand_warnings:
         parts.append(f"- **Demand & Lead-Time Alert:** {'; '.join(demand_warnings)}.")
-
-    saved_budget = summary.get("saved_purchasing_budget")
-    currency_code = summary.get("currency_code") or "AED"
 
     plan = summary.get("plan")
     if plan:

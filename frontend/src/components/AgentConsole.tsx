@@ -47,6 +47,7 @@ interface AgentConsoleProps {
     handlers: {
       onStatus: (step: string, label: string) => void;
       onToken: (tokenChunk: string) => void;
+      onResult: (res: AgentRunResponse) => void;
     },
   ) => Promise<AgentRunResponse>;
   onOpenApprovals: () => void;
@@ -159,6 +160,11 @@ export function AgentConsole({
         {
           onStatus: (_step, label) => setLiveStatus(label),
           onToken: (chunk) => setLiveTokens((prev) => prev + chunk),
+          onResult: () => {
+            setRunning(false);
+            setLiveStatus('');
+            setLiveTokens('');
+          },
         },
       );
       setMessage('');
@@ -411,30 +417,21 @@ export function AgentConsole({
         </form>
       </div>
 
-      <AnimatePresence>
-        {running && (
-          <motion.div
-            key="agent-streaming-card"
-            initial={{ opacity: 0, y: 8, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="amicro-card space-y-3 rounded-3xl p-5"
-          >
-            <div className="flex items-center gap-3 text-sm">
-              <div className="size-3 animate-pulse rounded-full bg-[#4ade80]" />
-              <span className="font-medium text-white">
-                {liveStatus || 'Running workflow...'}
-              </span>
+      {running && (
+        <div className="amicro-card space-y-3 rounded-3xl p-5">
+          <div className="flex items-center gap-3 text-sm">
+            <div className="size-3 animate-pulse rounded-full bg-[#4ade80]" />
+            <span className="font-medium text-white">
+              {liveStatus || 'Running workflow...'}
+            </span>
+          </div>
+          {liveTokens && (
+            <div className="amicro-stage rounded-2xl p-4">
+              <FormattedBriefing text={liveTokens} />
             </div>
-            {liveTokens && (
-              <div className="amicro-stage rounded-2xl p-4">
-                <FormattedBriefing text={liveTokens} />
-              </div>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+          )}
+        </div>
+      )}
 
       {orderedTurns.map((turn, idx) => {
         const isNewest = idx === 0;

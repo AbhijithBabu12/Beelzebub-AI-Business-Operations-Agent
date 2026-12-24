@@ -638,6 +638,7 @@ export const api = {
     handlers: {
       onStatus: (step: string, label: string) => void;
       onToken: (tokenChunk: string) => void;
+      onResult?: (res: AgentRunResponse) => void;
     },
   ): Promise<AgentRunResponse> => {
     const res = await fetch(`${API_BASE}/api/v1/businesses/${businessId}/agent/stream`, {
@@ -683,6 +684,7 @@ export const api = {
           handlers.onToken(evt.token);
         } else if (evt.type === 'result' && evt.data) {
           finalResult = evt.data;
+          handlers.onResult?.(finalResult);
         } else if (evt.type === 'error') {
           throw new Error(evt.detail ?? 'Agent execution error');
         }

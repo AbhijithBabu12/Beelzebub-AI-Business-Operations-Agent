@@ -72,6 +72,7 @@ class OperationsAgentState(TypedDict, total=False):
     overdue_invoices: list[dict[str, Any]]
     demand_warnings: list[str]
     items_missing_suppliers: list[str]
+    available_supplier_options: list[dict[str, Any]]
     pending_approvals_count: int
     recommendation_plan_data: dict[str, Any] | None
 
@@ -252,6 +253,7 @@ def _build_graph_and_context(
 
         demand_warnings: list[str] = []
         items_missing_suppliers: list[str] = []
+        available_supplier_options: list[dict[str, Any]] = []
         for item in low_stock:
             offers = tool_compare_suppliers(
                 db,
@@ -261,6 +263,23 @@ def _build_graph_and_context(
             )
             if not offers:
                 items_missing_suppliers.append(f"{item['name']} ({item['sku']})")
+            else:
+                available_supplier_options.append(
+                    {
+                        "product": f"{item['name']} ({item['sku']})",
+                        "available": str(item["available_quantity"]),
+                        "reorder_point": str(item["reorder_point"]),
+                        "offers": [
+                            {
+                                "supplier": o["supplier_name"],
+                                "unit_price": str(o["unit_price"]),
+                                "moq": str(o["minimum_order_quantity"]),
+                                "lead_time_days": o["lead_time_days"],
+                            }
+                            for o in offers[:3]
+                        ],
+                    }
+                )
 
             days_left = item.get("days_of_stock_left")
             min_lt = item.get("min_lead_time_days")
@@ -292,6 +311,7 @@ def _build_graph_and_context(
             "overdue_invoices": _to_json_safe(overdue),
             "demand_warnings": demand_warnings,
             "items_missing_suppliers": items_missing_suppliers,
+            "available_supplier_options": available_supplier_options,
             "pending_approvals_count": len(pending_approvals),
         }
 
@@ -509,6 +529,7 @@ def _build_summary_payload(
     overdue_invoices = state.get("overdue_invoices", [])
     approval_requests = artifacts.get("approval_requests", [])
     missing_suppliers = state.get("items_missing_suppliers", [])
+    supplier_options = state.get("available_supplier_options", [])
     pending_existing = state.get("pending_approvals_count", 0)
     currency_code = state.get("currency_code") or state.get("default_currency") or "AED"
     saved_budget = state.get("default_budget")
@@ -518,19 +539,19 @@ def _build_summary_payload(
         next_steps.append(
             f"Add a supplier and unit price offer for {', '.join(missing_suppliers)} in Inventory & Suppliers."
         )
+    if supplier_options and not artifacts.get("recommendation_plan"):
+        if saved_budget is not None:
+            next_steps.append(
+                f"Click 'Generate Draft PO' in Inventory & Suppliers or ask me to reorder using your saved {currency_code} {float(saved_budget):,.2f} budget."
+            )
+        else:
+            next_steps.append(
+                f"Click 'Generate Draft PO' on an eligible supplier offer in Inventory & Suppliers, or set a Company Budget / include an amount (e.g. 'I have {currency_code} 25,000 for purchasing') to draft purchase orders."
+            )
     if pending_existing > 0 and not approval_requests:
         next_steps.append(
             f"Review {pending_existing} pending purchase order(s) in Approvals & POs."
         )
-    if low_stock_items and len(missing_suppliers) < len(low_stock_items) and not artifacts.get("recommendation_plan"):
-        if saved_budget is not None:
-            next_steps.append(
-                f"Ask me to plan a reorder to automatically allocate your saved {currency_code} {float(saved_budget):,.2f} purchasing budget."
-            )
-        else:
-            next_steps.append(
-                f"Save your company's Available Budget or include an amount in your prompt (e.g. 'I have {currency_code} 25,000 for purchasing') to build purchase orders."
-            )
     if overdue_invoices:
         next_steps.append(
             f"Follow up on {len(overdue_invoices)} overdue invoice(s) in Invoices."
@@ -548,6 +569,7 @@ def _build_summary_payload(
         "out_of_stock_count": sum(1 for i in low_stock_items if i["is_out_of_stock"]),
         "low_stock_labels": [f"{i['name']} ({i['sku']})" for i in low_stock_items],
         "items_missing_suppliers": missing_suppliers,
+        "available_supplier_options": supplier_options,
         "demand_warnings": state.get("demand_warnings", []),
         "overdue_invoices_count": len(overdue_invoices),
         "pending_approvals_count": pending_existing,

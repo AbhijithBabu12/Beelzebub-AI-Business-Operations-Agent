@@ -670,12 +670,18 @@ export function App() {
                   }}
                   onStreamAgent={async (payload, handlers) => {
                     try {
-                      const res = await api.streamAgent(token, businessId, payload, handlers);
-                      setAgentThreadId(res.thread_id);
-                      setAgentTurns((prev) => [
-                        ...prev,
-                        { id: res.workflow_id, prompt: payload.message, response: res },
-                      ]);
+                      const res = await api.streamAgent(token, businessId, payload, {
+                        onStatus: handlers.onStatus,
+                        onToken: handlers.onToken,
+                        onResult: (finalRes) => {
+                          setAgentThreadId(finalRes.thread_id);
+                          setAgentTurns((prev) => [
+                            ...prev,
+                            { id: finalRes.workflow_id, prompt: payload.message, response: finalRes },
+                          ]);
+                          handlers.onResult(finalRes);
+                        },
+                      });
                       await loadWorkspaceData(token, businessId);
                       showToast(
                         'success',
