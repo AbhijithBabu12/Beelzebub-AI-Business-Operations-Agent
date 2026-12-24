@@ -48,6 +48,8 @@ def compare_suppliers_for_product(
     desired_quantity: Decimal,
     *,
     prioritize_lead_time: bool = False,
+    excluded_supplier_names: list[str] | None = None,
+    included_supplier_names: list[str] | None = None,
 ) -> list[EvaluatedSupplierOffer]:
     """Evaluate active supplier offers for a product and rank by cost or lead time."""
     product = db.scalar(
@@ -71,8 +73,17 @@ def compare_suppliers_for_product(
         )
     ).all()
 
+    excluded = [name.lower().strip() for name in (excluded_supplier_names or []) if name.strip()]
+    included = [name.lower().strip() for name in (included_supplier_names or []) if name.strip()]
+
     offers: list[EvaluatedSupplierOffer] = []
     for sp, supplier in rows:
+        sup_lower = supplier.name.lower()
+        if excluded and any(ex in sup_lower for ex in excluded):
+            continue
+        if included and not any(inc in sup_lower for inc in included):
+            continue
+
         order_qty = calculate_valid_order_quantity(
             desired_quantity=desired_quantity,
             minimum_order_quantity=sp.minimum_order_quantity,

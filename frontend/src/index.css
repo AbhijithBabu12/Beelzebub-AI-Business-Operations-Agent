@@ -7,30 +7,99 @@
   --color-brand-gold: #facc15;
 }
 
+:root {
+  color-scheme: dark;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-amicro: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-press: 140ms;
+  --duration-enter: 220ms;
+}
+
 @layer base {
+  html {
+    scrollbar-gutter: stable;
+  }
+
   html,
   body {
+    color-scheme: dark;
     font-family: var(--font-sans);
     background-color: #121212;
     color: #f0f0f0;
   }
+
+  /* Sleek dark scrollbars matching Beelzebub dark surface & mint accent */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #2f3531 #121212;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: #121212;
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: #2f3531;
+    border-radius: 9999px;
+    border: 2px solid #121212;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(74, 222, 128, 0.55);
+  }
+
+  *::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  /* Remove bright white native number spinners on dark inputs */
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  input[type='number'] {
+    -moz-appearance: textfield;
+  }
 }
 
-.amicro-card {
-  background-color: #161616;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  box-shadow: 0 4px 24px -4px rgba(0, 0, 0, 0.5), inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
-  transition: border-color 200ms cubic-bezier(0.16, 1, 0.3, 1);
-}
+@layer components {
+  .amicro-card {
+    background-color: #161616;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    box-shadow: 0 4px 24px -4px rgba(0, 0, 0, 0.5), inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+    transition: border-color 200ms var(--ease-amicro);
+  }
 
-.amicro-card:hover {
-  border-color: rgba(255, 255, 255, 0.18);
-}
+  @media (hover: hover) and (pointer: fine) {
+    .amicro-card:hover {
+      border-color: rgba(255, 255, 255, 0.18);
+    }
+  }
 
-.amicro-stage {
-  background-color: #0d0d0d;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5);
+  .amicro-stage {
+    background-color: #0d0d0d;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5);
+  }
+
+  .beelzebub-focus:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px #121212, 0 0 0 4px rgba(74, 222, 128, 0.55);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

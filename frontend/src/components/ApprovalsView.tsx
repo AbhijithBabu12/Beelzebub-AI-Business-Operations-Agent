@@ -1,13 +1,23 @@
-import { useState } from 'react';
-import { Check, Copy, FileCheck2, PackageCheck, ShieldAlert, X } from 'lucide-react';
-import { motion } from 'motion/react';
+import { useState, type FormEvent } from 'react';
+import {
+  ArrowUpRight,
+  Check,
+  Copy,
+  Edit3,
+  FileCheck2,
+  PackageCheck,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   api,
   type PendingApprovalDetail,
   type PurchaseOrderDetail,
 } from '../lib/api';
 import { triggerHaptic } from '../lib/haptics';
-import SpotlightCard from './reactbits/SpotlightCard/SpotlightCard';
+import { ModalShell } from './ModalShell';
+import { MotionButton } from './MotionButton';
 import { StatusBadge } from './StatusBadge';
 
 interface ApprovalsViewProps {
@@ -36,6 +46,11 @@ export function ApprovalsView({
   const [commentsById, setCommentsById] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedHashId, setCopiedHashId] = useState<string | null>(null);
+
+  const [editingPo, setEditingPo] = useState<PurchaseOrderDetail | null>(null);
+  const [editQuantities, setEditQuantities] = useState<Record<string, string>>({});
+  const [editNotes, setEditNotes] = useState('');
+
   const canApprove = APPROVER_ROLES.has(userRole);
 
   const handleDecide = async (
@@ -85,6 +100,62 @@ export function ApprovalsView({
     }
   };
 
+  const handleResubmit = async (po: PurchaseOrderDetail) => {
+    setBusyId(po.id);
+    triggerHaptic('medium');
+    try {
+      await api.submitPurchaseOrder(token, businessId, po.id);
+      triggerHaptic('success');
+      onToast('success', `Submitted ${po.po_number} v${po.version} for approval.`);
+      await onRefresh();
+    } catch (err) {
+      triggerHaptic('error');
+      onToast('error', err instanceof Error ? err.message : 'Submit failed');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openEditPo = (po: PurchaseOrderDetail) => {
+    const initial: Record<string, string> = {};
+    for (const item of po.items) {
+      initial[item.product_id] = item.quantity;
+    }
+    setEditQuantities(initial);
+    setEditNotes(po.notes ?? '');
+    setEditingPo(po);
+  };
+
+  const handleSaveEditPo = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingPo) return;
+    setBusyId(editingPo.id);
+    triggerHaptic('medium');
+    try {
+      await api.updatePurchaseOrder(token, businessId, editingPo.id, {
+        items: editingPo.items.map((item) => ({
+          product_id: item.product_id,
+          quantity: editQuantities[item.product_id] || item.quantity,
+          unit_price: item.unit_price,
+          tax_rate: '0.0500',
+        })),
+        notes: editNotes || undefined,
+      });
+      triggerHaptic('success');
+      onToast(
+        'success',
+        `Updated ${editingPo.po_number} to v${editingPo.version + 1} (re-submit required).`,
+      );
+      setEditingPo(null);
+      await onRefresh();
+    } catch (err) {
+      triggerHaptic('error');
+      onToast('error', err instanceof Error ? err.message : 'Failed to edit PO');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const copyHash = async (req: PendingApprovalDetail) => {
     try {
       await navigator.clipboard.writeText(req.content_hash);
@@ -123,13 +194,7 @@ export function ApprovalsView({
         ) : (
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
             {pendingApprovals.map((req) => (
-              <SpotlightCard
-                key={req.id}
-                theme="dark"
-                spotlightColor="rgba(250, 204, 21, 0.12)"
-                borderGlow={0.65}
-                className="amicro-card rounded-3xl p-5"
-              >
+              <div key={req.id} className="amicro-card rounded-3xl p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2">
@@ -150,19 +215,41 @@ export function ApprovalsView({
                     <div className="text-lg font-semibold text-[#4ade80]">
                       {Number(req.total_amount).toLocaleString()} {req.currency_code}
                     </div>
-                    <button
+                    <motion.button
                       type="button"
+                      whileTap={{ scale: 0.94 }}
+                      transition={{ type: 'spring', stiffness: 460, damping: 32 }}
                       onClick={() => copyHash(req)}
-                      className="mt-1 inline-flex cursor-pointer items-center gap-1 font-mono text-[11px] text-neutral-500 transition-colors duration-150 hover:text-neutral-200"
+                      className="beelzebub-focus mt-1 inline-flex cursor-pointer items-center gap-1 font-mono text-[11px] text-neutral-500 transition-colors duration-150 hover:text-neutral-200"
                       title="Copy full SHA-256 hash"
                     >
-                      {copiedHashId === req.id ? (
-                        <Check className="size-3 text-[#4ade80]" />
-                      ) : (
-                        <Copy className="size-3" />
-                      )}
+                      <AnimatePresence mode="wait" initial={false}>
+                        {copiedHashId === req.id ? (
+                          <motion.span
+                            key="copied"
+                            initial={{ opacity: 0, scale: 0.85 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.85 }}
+                            transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                            className="inline-flex text-[#4ade80]"
+                          >
+                            <Check className="size-3" />
+                          </motion.span>
+                        ) : (
+                          <motion.span
+                            key="copy"
+                            initial={{ opacity: 0, scale: 0.85 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0, scale: 0.85 }}
+                            transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                            className="inline-flex"
+                          >
+                            <Copy className="size-3" />
+                          </motion.span>
+                        )}
+                      </AnimatePresence>
                       <span>{req.content_hash.slice(0, 18)}…</span>
-                    </button>
+                    </motion.button>
                   </div>
                 </div>
 
@@ -187,41 +274,46 @@ export function ApprovalsView({
                 </div>
 
                 <div className="mt-4 space-y-3">
-                  <input
-                    type="text"
-                    value={commentsById[req.id] ?? ''}
-                    onChange={(e) =>
-                      setCommentsById((prev) => ({ ...prev, [req.id]: e.target.value }))
-                    }
-                    placeholder="Optional approval / rejection comment..."
-                    className="w-full rounded-xl border border-white/[0.08] bg-[#0d0d0d] px-3 py-2 text-xs text-white placeholder-neutral-500 outline-none focus:border-[#4ade80]/60"
-                  />
+                  <div>
+                    <label className="mb-1 block text-[11px] uppercase tracking-wider text-neutral-400">
+                      Reviewer Comment (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={commentsById[req.id] ?? ''}
+                      onChange={(e) =>
+                        setCommentsById((prev) => ({ ...prev, [req.id]: e.target.value }))
+                      }
+                      placeholder="e.g. Approved within monthly budget"
+                      className="w-full rounded-xl border border-white/[0.08] bg-[#0d0d0d] px-3 py-2 text-xs text-white placeholder-neutral-500 outline-none focus:border-[#4ade80]/60"
+                    />
+                  </div>
 
                   <div className="flex items-center gap-2.5">
-                    <motion.button
-                      whileTap={{ scale: 0.96 }}
+                    <MotionButton
                       type="button"
-                      disabled={busyId === req.id}
+                      variant="primary"
+                      status={busyId === req.id ? 'loading' : 'idle'}
+                      icon={<Check className="size-3.5" />}
                       onClick={() => handleDecide(req, 'APPROVED')}
-                      className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#4ade80] py-2 text-xs font-semibold text-[#09120c] transition-colors duration-150 hover:bg-[#5ee890] disabled:opacity-60"
+                      className="flex-1 rounded-xl"
                     >
-                      <Check className="size-3.5" />
-                      <span>Approve PO v{req.purchase_order_version}</span>
-                    </motion.button>
+                      Approve PO v{req.purchase_order_version}
+                    </MotionButton>
 
-                    <motion.button
-                      whileTap={{ scale: 0.96 }}
+                    <MotionButton
                       type="button"
-                      disabled={busyId === req.id}
+                      variant="danger"
+                      status={busyId === req.id ? 'loading' : 'idle'}
+                      icon={<X className="size-3.5" />}
                       onClick={() => handleDecide(req, 'REJECTED')}
-                      className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 py-2 text-xs font-semibold text-rose-300 transition-colors duration-150 hover:bg-rose-500/20 disabled:opacity-60"
+                      className="flex-1 rounded-xl"
                     >
-                      <X className="size-3.5" />
-                      <span>Reject</span>
-                    </motion.button>
+                      Reject
+                    </MotionButton>
                   </div>
                 </div>
-              </SpotlightCard>
+              </div>
             ))}
           </div>
         )}
@@ -236,53 +328,160 @@ export function ApprovalsView({
           <p className="text-xs text-neutral-400">No purchase orders created yet.</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+            <table className="w-full border-separate [border-spacing:0_6px] text-left text-sm">
               <thead>
-                <tr className="border-b border-white/[0.08] text-xs uppercase tracking-wider text-neutral-500">
-                  <th className="py-2.5 pr-3">PO Number</th>
-                  <th className="px-3 py-2.5">Supplier</th>
-                  <th className="px-3 py-2.5 text-center">Version</th>
-                  <th className="px-3 py-2.5 text-right">Total</th>
-                  <th className="px-3 py-2.5">Status</th>
-                  <th className="py-2.5 pl-3 text-right">Action</th>
+                <tr className="text-xs uppercase tracking-wider text-neutral-500">
+                  <th className="border-b border-white/[0.08] py-2.5 pl-4 pr-3">PO Number</th>
+                  <th className="border-b border-white/[0.08] px-3 py-2.5">Supplier</th>
+                  <th className="border-b border-white/[0.08] px-3 py-2.5 text-center">Version</th>
+                  <th className="border-b border-white/[0.08] px-3 py-2.5 text-right">Total</th>
+                  <th className="border-b border-white/[0.08] px-3 py-2.5">Status</th>
+                  <th className="border-b border-white/[0.08] py-2.5 pl-3 pr-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.05]">
-                {purchaseOrders.map((po) => (
-                  <tr key={po.id} className="hover:bg-white/[0.03]">
-                    <td className="py-3 pr-3 font-mono text-xs font-semibold text-white">
-                      {po.po_number}
-                    </td>
-                    <td className="px-3 py-3 text-neutral-300">{po.supplier_name}</td>
-                    <td className="px-3 py-3 text-center text-xs text-neutral-400">
-                      v{po.version}
-                    </td>
-                    <td className="px-3 py-3 text-right font-mono text-white">
-                      {Number(po.total_amount).toLocaleString()} {po.currency_code}
-                    </td>
-                    <td className="px-3 py-3">
-                      <StatusBadge status={po.status} />
-                    </td>
-                    <td className="py-3 pl-3 text-right">
-                      {po.status === 'APPROVED' && (
-                        <button
-                          type="button"
-                          disabled={busyId === po.id}
-                          onClick={() => handleExecute(po)}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#4ade80]/15 px-3 py-1 text-xs font-semibold text-[#4ade80] transition-colors duration-150 hover:bg-[#4ade80]/25 disabled:opacity-60"
-                        >
-                          <PackageCheck className="size-3.5" />
-                          <span>Execute & Receive Stock</span>
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+              <tbody>
+                {purchaseOrders.map((po) => {
+                  const canEdit =
+                    po.status === 'DRAFT' ||
+                    po.status === 'PENDING_APPROVAL' ||
+                    po.status === 'REQUIRES_REVIEW';
+                  const canSubmit = po.status === 'DRAFT' || po.status === 'REQUIRES_REVIEW';
+                  const rowCell =
+                    'border-y border-white/[0.04] bg-[#0d0d0d]/50 transition-colors duration-150 group-hover:border-white/[0.10] group-hover:bg-white/[0.04]';
+                  return (
+                    <tr key={po.id} className="group">
+                      <td
+                        className={`rounded-l-2xl border-l py-3 pl-4 pr-3 font-mono text-xs font-semibold text-white ${rowCell}`}
+                      >
+                        {po.po_number}
+                      </td>
+                      <td className={`px-3 py-3 text-neutral-300 ${rowCell}`}>
+                        {po.supplier_name}
+                      </td>
+                      <td className={`px-3 py-3 text-center text-xs text-neutral-400 ${rowCell}`}>
+                        v{po.version}
+                      </td>
+                      <td className={`px-3 py-3 text-right font-mono text-white ${rowCell}`}>
+                        {Number(po.total_amount).toLocaleString()} {po.currency_code}
+                      </td>
+                      <td className={`px-3 py-3 ${rowCell}`}>
+                        <StatusBadge status={po.status} />
+                      </td>
+                      <td className={`rounded-r-2xl border-r py-3 pl-3 pr-4 text-right ${rowCell}`}>
+                        <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                          {canEdit && po.items.length > 0 && (
+                            <MotionButton
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              icon={<Edit3 className="size-3" />}
+                              onClick={() => openEditPo(po)}
+                            >
+                              Edit
+                            </MotionButton>
+                          )}
+                          {canSubmit && (
+                            <MotionButton
+                              type="button"
+                              variant="warning"
+                              size="xs"
+                              status={busyId === po.id ? 'loading' : 'idle'}
+                              icon={<ArrowUpRight className="size-3" />}
+                              onClick={() => handleResubmit(po)}
+                            >
+                              Submit v{po.version}
+                            </MotionButton>
+                          )}
+                          {po.status === 'APPROVED' && (
+                            <MotionButton
+                              type="button"
+                              variant="primary"
+                              size="xs"
+                              status={busyId === po.id ? 'loading' : 'idle'}
+                              icon={<PackageCheck className="size-3.5" />}
+                              onClick={() => handleExecute(po)}
+                            >
+                              Execute & Receive Stock
+                            </MotionButton>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      <ModalShell
+        open={editingPo !== null}
+        onClose={() => setEditingPo(null)}
+        title={
+          editingPo
+            ? `Edit ${editingPo.po_number} (v${editingPo.version} → v${editingPo.version + 1})`
+            : ''
+        }
+        subtitle="Editing invalidates any pending approval so the updated version must be re-approved."
+        maxWidthClass="max-w-lg"
+      >
+        {editingPo && (
+          <form onSubmit={handleSaveEditPo} className="space-y-3 text-xs">
+            <div className="amicro-stage space-y-2 rounded-2xl p-3">
+              <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-neutral-400">
+                <span>Product</span>
+                <span>New Order Qty</span>
+              </div>
+              {editingPo.items.map((item) => (
+                <div
+                  key={item.product_id}
+                  className="flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1 truncate text-neutral-200">
+                    {item.product_name}{' '}
+                    <span className="font-mono text-neutral-400">({item.sku})</span>
+                  </div>
+                  <input
+                    type="number"
+                    step="0.001"
+                    min="1"
+                    required
+                    value={editQuantities[item.product_id] ?? item.quantity}
+                    onChange={(e) =>
+                      setEditQuantities((prev) => ({
+                        ...prev,
+                        [item.product_id]: e.target.value,
+                      }))
+                    }
+                    className="w-24 rounded-xl border border-white/[0.1] bg-[#121212] px-2.5 py-1.5 text-right font-mono text-white outline-none focus:border-[#4ade80]/60"
+                  />
+                </div>
+              ))}
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] uppercase tracking-wider text-neutral-400">
+                Revision Note (Optional)
+              </label>
+              <input
+                type="text"
+                value={editNotes}
+                onChange={(e) => setEditNotes(e.target.value)}
+                placeholder="Reason for adjusting quantities..."
+                className="w-full rounded-xl border border-white/[0.08] bg-[#0d0d0d] px-3 py-2 text-white outline-none focus:border-[#4ade80]/60"
+              />
+            </div>
+            <MotionButton
+              type="submit"
+              variant="primary"
+              status={busyId === editingPo.id ? 'loading' : 'idle'}
+              className="w-full rounded-xl"
+            >
+              {busyId === editingPo.id ? 'Saving...' : `Save PO v${editingPo.version + 1}`}
+            </MotionButton>
+          </form>
+        )}
+      </ModalShell>
     </div>
   );
 }

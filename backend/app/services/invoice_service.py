@@ -83,6 +83,29 @@ def get_invoice_summary(
     )
 
 
+def list_invoices(
+    db: Session,
+    business_id: uuid.UUID,
+    *,
+    as_of_date: date | None = None,
+) -> list[InvoiceSummary]:
+    """List all invoices for a business with computed paid/outstanding/overdue fields."""
+    business = db.scalar(select(Business).where(Business.id == business_id))
+    if business is None:
+        raise NotFoundError(f"Business {business_id} not found.")
+
+    today = as_of_date or _business_local_today(business)
+    invoices = db.scalars(
+        select(Invoice)
+        .where(Invoice.business_id == business_id)
+        .order_by(Invoice.due_date.asc())
+    ).all()
+    return [
+        get_invoice_summary(db, business_id, inv.id, as_of_date=today)
+        for inv in invoices
+    ]
+
+
 def list_overdue_invoices(
     db: Session,
     business_id: uuid.UUID,

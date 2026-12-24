@@ -46,6 +46,8 @@ def tool_recommend_reorders_within_budget(
     business_id: uuid.UUID,
     budget: Decimal,
     prioritize_fast_for_out_of_stock: bool = True,
+    excluded_supplier_names: list[str] | None = None,
+    included_supplier_names: list[str] | None = None,
 ) -> BudgetRecommendationPlan:
     """Compute a budget-constrained reorder plan across low-stock items."""
     return recommend_reorders_within_budget(
@@ -53,6 +55,8 @@ def tool_recommend_reorders_within_budget(
         business_id,
         budget,
         prioritize_fast_for_out_of_stock=prioritize_fast_for_out_of_stock,
+        excluded_supplier_names=excluded_supplier_names,
+        included_supplier_names=included_supplier_names,
     )
 
 

@@ -6,11 +6,13 @@ from app.services.approval_service import (
 from app.services.inventory_service import (
     BusinessRuleError,
     NotFoundError,
+    get_inventory_product_positions,
     get_low_stock_products,
     record_stock_movement,
 )
 from app.services.invoice_service import (
     get_invoice_summary,
+    list_invoices,
     list_overdue_invoices,
     record_invoice_payment,
 )
@@ -19,6 +21,7 @@ from app.services.purchasing_service import (
     compute_po_content_hash,
     create_purchase_order_draft,
     recommend_reorders_within_budget,
+    update_purchase_order_items,
 )
 from app.services.supplier_service import (
     calculate_valid_order_quantity,
@@ -35,11 +38,14 @@ __all__ = [
     "create_purchase_order_draft",
     "decide_approval",
     "execute_approved_purchase_order",
+    "get_inventory_product_positions",
     "get_invoice_summary",
     "get_low_stock_products",
+    "list_invoices",
     "list_overdue_invoices",
     "recommend_reorders_within_budget",
     "record_invoice_payment",
     "record_stock_movement",
     "submit_po_for_approval",
+    "update_purchase_order_items",
 ]

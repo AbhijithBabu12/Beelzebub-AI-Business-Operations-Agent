@@ -13,6 +13,8 @@ const STYLES: Record<string, string> = {
   PENDING_APPROVAL: 'bg-[#facc15]/15 text-[#facc15] border-[#facc15]/30',
   WAITING_FOR_APPROVAL: 'bg-[#facc15]/15 text-[#facc15] border-[#facc15]/30',
   LOW_STOCK: 'bg-[#facc15]/15 text-[#facc15] border-[#facc15]/30',
+  LEAD_TIME_RISK: 'bg-amber-500/20 text-amber-300 border-amber-400/40',
+  REQUIRES_REVIEW: 'bg-amber-500/20 text-amber-300 border-amber-400/40',
   PARTIALLY_PAID: 'bg-[#facc15]/15 text-[#facc15] border-[#facc15]/30',
   LIMITED: 'bg-[#facc15]/15 text-[#facc15] border-[#facc15]/30',
 

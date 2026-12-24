@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import (
+    ApprovalRequest,
     AuditLog,
     Business,
     Product,
@@ -173,6 +174,8 @@ def recommend_reorders_within_budget(
     *,
     tax_rate: Decimal = DEFAULT_TAX_RATE,
     prioritize_fast_for_out_of_stock: bool = True,
+    excluded_supplier_names: list[str] | None = None,
+    included_supplier_names: list[str] | None = None,
 ) -> BudgetRecommendationPlan:
     """Select and group supplier reorder lines deterministically within a fixed budget."""
     if budget < 0:
@@ -194,6 +197,8 @@ def recommend_reorders_within_budget(
             item.product_id,
             item.recommended_reorder_quantity,
             prioritize_lead_time=(prioritize_fast_for_out_of_stock and item.is_out_of_stock),
+            excluded_supplier_names=excluded_supplier_names,
+            included_supplier_names=included_supplier_names,
         )
         if not offers:
             excluded.append(
@@ -415,6 +420,132 @@ def create_purchase_order_draft(
                 "total_amount": str(po.total_amount),
             },
             workflow_id=workflow_id,
+        )
+    )
+    db.flush()
+    return po
+
+
+def update_purchase_order_items(
+    db: Session,
+    *,
+    business_id: uuid.UUID,
+    purchase_order_id: uuid.UUID,
+    items: list[PurchaseOrderLineInput],
+    updated_by: uuid.UUID,
+    notes: str | None = None,
+) -> PurchaseOrder:
+    """Edit a PO's items, bump its version, and invalidate any pending approval."""
+    if not items:
+        raise BusinessRuleError("Purchase order must contain at least one line item.")
+
+    po = db.scalar(
+        select(PurchaseOrder)
+        .where(
+            PurchaseOrder.id == purchase_order_id,
+            PurchaseOrder.business_id == business_id,
+        )
+        .with_for_update()
+    )
+    if po is None:
+        raise NotFoundError(f"PurchaseOrder {purchase_order_id} not found.")
+    if po.status not in {"DRAFT", "PENDING_APPROVAL", "REQUIRES_REVIEW"}:
+        raise BusinessRuleError(f"Cannot edit PO in status {po.status}.")
+
+    product_ids = {item.product_id for item in items}
+    products = {
+        p.id: p
+        for p in db.scalars(
+            select(Product).where(
+                Product.business_id == business_id,
+                Product.id.in_(product_ids),
+            )
+        ).all()
+    }
+    if len(products) != len(product_ids):
+        raise NotFoundError("One or more products do not belong to this business.")
+
+    previous_state = {
+        "status": po.status,
+        "version": po.version,
+        "total_amount": str(po.total_amount),
+    }
+
+    existing_items = db.scalars(
+        select(PurchaseOrderItem).where(
+            PurchaseOrderItem.business_id == business_id,
+            PurchaseOrderItem.purchase_order_id == po.id,
+        )
+    ).all()
+    for old_item in existing_items:
+        db.delete(old_item)
+    db.flush()
+
+    po_subtotal = Decimal("0")
+    po_tax = Decimal("0")
+    po_total = Decimal("0")
+    for line in items:
+        if line.quantity <= 0 or line.unit_price < 0 or line.tax_rate < 0:
+            raise BusinessRuleError("Line item quantity must be positive and prices/tax nonnegative.")
+        product = products[line.product_id]
+        line_sub = _quantize_money(line.quantity * line.unit_price)
+        line_tx = _quantize_money(line_sub * line.tax_rate)
+        line_tot = line_sub + line_tx
+        po_subtotal += line_sub
+        po_tax += line_tx
+        po_total += line_tot
+        db.add(
+            PurchaseOrderItem(
+                business_id=business_id,
+                purchase_order_id=po.id,
+                product_id=product.id,
+                product_sku_snapshot=product.sku,
+                product_name_snapshot=product.name,
+                quantity=line.quantity,
+                unit_price=line.unit_price,
+                tax_rate=line.tax_rate,
+                line_subtotal=line_sub,
+                line_tax=line_tx,
+                line_total=line_tot,
+            )
+        )
+
+    now = datetime.now(timezone.utc)
+    if po.status == "PENDING_APPROVAL":
+        pending_reqs = db.scalars(
+            select(ApprovalRequest).where(
+                ApprovalRequest.business_id == business_id,
+                ApprovalRequest.purchase_order_id == po.id,
+                ApprovalRequest.status == "PENDING",
+            )
+        ).all()
+        for req in pending_reqs:
+            req.status = "INVALIDATED"
+            req.resolved_at = now
+        po.status = "REQUIRES_REVIEW"
+
+    po.version += 1
+    po.subtotal = _quantize_money(po_subtotal)
+    po.tax_amount = _quantize_money(po_tax)
+    po.total_amount = _quantize_money(po_total)
+    if notes is not None:
+        po.notes = notes
+    db.flush()
+
+    db.add(
+        AuditLog(
+            business_id=business_id,
+            actor_user_id=updated_by,
+            actor_type="USER",
+            action="PURCHASE_ORDER_UPDATED",
+            entity_type="purchase_order",
+            entity_id=po.id,
+            previous_state=previous_state,
+            new_state={
+                "status": po.status,
+                "version": po.version,
+                "total_amount": str(po.total_amount),
+            },
         )
     )
     db.flush()

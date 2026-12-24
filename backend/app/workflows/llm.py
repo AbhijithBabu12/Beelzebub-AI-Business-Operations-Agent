@@ -1,7 +1,8 @@
-from decimal import Decimal
+from collections.abc import Iterator
 import re
 from typing import Literal
 
+import httpx
 from langchain_ollama import ChatOllama
 from pydantic import BaseModel, Field
 
@@ -27,12 +28,20 @@ class IntentExtraction(BaseModel):
         default=True,
         description="Whether urgent/out-of-stock items should favor faster lead time.",
     )
+    excluded_suppliers: list[str] = Field(
+        default_factory=list,
+        description="Supplier names the user explicitly wants to exclude.",
+    )
+    included_suppliers: list[str] = Field(
+        default_factory=list,
+        description="Supplier names the user explicitly restricted the plan to.",
+    )
 
 
-def build_local_ollama_chat() -> ChatOllama:
+def build_local_ollama_chat(model_name: str | None = None) -> ChatOllama:
     """Create a local ChatOllama instance sized for 8 GB RAM laptops."""
     return ChatOllama(
-        model=settings.llm_model,
+        model=model_name or settings.llm_model,
         base_url=settings.llm_base_url,
         temperature=settings.llm_temperature,
         num_ctx=settings.llm_num_ctx,
@@ -40,21 +49,86 @@ def build_local_ollama_chat() -> ChatOllama:
     )
 
 
-def fallback_extract_intent(message: str, default_currency: str = "AED") -> IntentExtraction:
-    """Deterministic regex/keyword fallback when local LLM is offline or malformed."""
+def list_local_ollama_models() -> list[str]:
+    """Query local Ollama /api/tags for non-embedding models with safe fallback."""
+    defaults = [settings.llm_model]
+    try:
+        resp = httpx.get(f"{settings.llm_base_url.rstrip('/')}/api/tags", timeout=1.5)
+        resp.raise_for_status()
+        models = resp.json().get("models", [])
+        names = [
+            m["name"]
+            for m in models
+            if m.get("name")
+            and "embed" not in m["name"].lower()
+            and "embedding" not in (m.get("details", {}).get("family", "") or "").lower()
+        ]
+        if settings.llm_model not in names:
+            names.insert(0, settings.llm_model)
+        return names or defaults
+    except Exception:
+        return defaults
+
+
+def _extract_supplier_constraints(
+    message: str,
+    known_supplier_names: list[str] | None = None,
+) -> tuple[list[str], list[str]]:
     lower = message.lower()
+    excluded: list[str] = []
+    included: list[str] = []
+
+    if known_supplier_names:
+        for sup_name in known_supplier_names:
+            tokens = [t for t in sup_name.lower().split() if len(t) >= 4]
+            matched_alias = sup_name.lower() if sup_name.lower() in lower else next(
+                (t for t in tokens if t in lower), None
+            )
+            if not matched_alias:
+                continue
+            if re.search(rf"(exclude|without|skip|avoid|not)\s+[^.]*\b{re.escape(matched_alias)}", lower):
+                excluded.append(sup_name)
+            elif re.search(rf"(only|prefer|use)\s+[^.]*\b{re.escape(matched_alias)}", lower) or re.search(
+                rf"\b{re.escape(matched_alias)}[^.]*\bonly\b", lower
+            ):
+                included.append(sup_name)
+    return excluded, included
+
+
+def fallback_extract_intent(
+    message: str,
+    default_currency: str = "AED",
+    *,
+    prior_context: dict | None = None,
+    known_supplier_names: list[str] | None = None,
+) -> IntentExtraction:
+    """Deterministic regex/keyword extractor with multi-turn prior-state carry-over."""
+    lower = message.lower()
+    prior = prior_context or {}
 
     budget_val: float | None = None
+    currency_pattern = rf"(?:{re.escape(default_currency.lower())}|aed|usd|eur|inr|gbp|sar|budget(?:\s+(?:of|to))?)"
     match = re.search(
-        r"(?:aed|usd|eur|budget(?:\s+of)?)\s*[:\-]?\s*([0-9][0-9,]*(?:\.[0-9]+)?)",
+        rf"{currency_pattern}\s*[:\-]?\s*([0-9][0-9,]*(?:\.[0-9]+)?)",
         lower,
     )
     if not match:
-        match = re.search(r"([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:aed|usd|eur)", lower)
+        match = re.search(
+            rf"([0-9][0-9,]*(?:\.[0-9]+)?)\s*(?:{re.escape(default_currency.lower())}|aed|usd|eur|inr|gbp|sar)",
+            lower,
+        )
     if match:
         budget_val = float(match.group(1).replace(",", ""))
 
-    if any(k in lower for k in ("reorder", "purchase", "buy", "supplier", "budget")):
+    excluded, included = _extract_supplier_constraints(message, known_supplier_names)
+
+    is_followup_refinement = bool(
+        excluded
+        or included
+        or any(k in lower for k in ("instead", "re-run", "rerun", "actually", "adjust", "reset suppliers"))
+    )
+
+    if any(k in lower for k in ("reorder", "purchase", "buy", "supplier", "budget")) or is_followup_refinement:
         intent: Literal[
             "reorder_recommendation",
             "inventory_check",
@@ -66,7 +140,19 @@ def fallback_extract_intent(message: str, default_currency: str = "AED") -> Inte
     elif any(k in lower for k in ("inventory", "stock", "low stock")):
         intent = "inventory_check"
     else:
-        intent = "general_operations_brief"
+        intent = prior.get("intent") or "general_operations_brief"
+
+    if budget_val is None and intent == "reorder_recommendation" and prior.get("budget_amount") is not None:
+        budget_val = float(prior["budget_amount"])
+
+    if "reset suppliers" in lower or "all suppliers" in lower:
+        excluded = []
+        included = []
+    elif is_followup_refinement:
+        if not excluded and prior.get("excluded_suppliers") and not included:
+            excluded = list(prior["excluded_suppliers"])
+        if not included and prior.get("included_suppliers") and not excluded:
+            included = list(prior["included_suppliers"])
 
     prioritize_fast = not any(
         k in lower for k in ("cheapest", "lowest cost", "save money")
@@ -77,6 +163,8 @@ def fallback_extract_intent(message: str, default_currency: str = "AED") -> Inte
         budget_amount=budget_val,
         currency_code=default_currency,
         prioritize_fast_delivery=prioritize_fast,
+        excluded_suppliers=excluded,
+        included_suppliers=included,
     )
 
 
@@ -84,26 +172,56 @@ def extract_intent_with_local_llm(
     message: str,
     default_currency: str = "AED",
     *,
+    default_budget: float | None = None,
     use_llm: bool = True,
+    model_name: str | None = None,
+    prior_context: dict | None = None,
+    known_supplier_names: list[str] | None = None,
 ) -> tuple[IntentExtraction, bool]:
     """Extract structured intent using local Ollama with deterministic fallback."""
-    fallback = fallback_extract_intent(message, default_currency=default_currency)
+    fallback = fallback_extract_intent(
+        message,
+        default_currency=default_currency,
+        prior_context=prior_context,
+        known_supplier_names=known_supplier_names,
+    )
+    if fallback.budget_amount is None and fallback.intent == "reorder_recommendation" and default_budget is not None:
+        fallback.budget_amount = default_budget
     if not use_llm:
         return fallback, False
 
     try:
-        llm = build_local_ollama_chat().with_structured_output(IntentExtraction)
+        llm = build_local_ollama_chat(model_name).with_structured_output(IntentExtraction)
+        prior_hint = (
+            f"Prior thread context: budget={prior_context.get('budget_amount')}, "
+            f"excluded_suppliers={prior_context.get('excluded_suppliers')}, "
+            f"included_suppliers={prior_context.get('included_suppliers')}.\n"
+            if prior_context
+            else ""
+        )
+        budget_hint = (
+            f"Saved company purchasing budget: {default_currency} {default_budget:.2f} "
+            "(use this when the user requests a reorder without naming a specific budget amount).\n"
+            if default_budget is not None
+            else ""
+        )
         prompt = (
-            "Extract the business operations intent and numeric budget from this request. "
-            f"Default currency is {default_currency}.\n"
+            "Extract the business operations intent, numeric budget, and any excluded/included "
+            f"supplier names from this request. Default currency is {default_currency}.\n"
+            f"{budget_hint}"
+            f"{prior_hint}"
+            f"Known suppliers: {known_supplier_names or []}\n"
             f"User request: {message}"
         )
         parsed = llm.invoke(prompt)
         if not isinstance(parsed, IntentExtraction):
             return fallback, False
-        # Preserve regex-detected budget if small 1.5B model dropped the number
         if parsed.budget_amount is None and fallback.budget_amount is not None:
             parsed.budget_amount = fallback.budget_amount
+        if not parsed.excluded_suppliers and fallback.excluded_suppliers:
+            parsed.excluded_suppliers = fallback.excluded_suppliers
+        if not parsed.included_suppliers and fallback.included_suppliers:
+            parsed.included_suppliers = fallback.included_suppliers
         if not parsed.currency_code:
             parsed.currency_code = default_currency
         return parsed, True
@@ -111,11 +229,37 @@ def extract_intent_with_local_llm(
         return fallback, False
 
 
+def _briefing_prompt(user_request: str, structured_summary: dict) -> str:
+    intent = structured_summary.get("intent", "general_operations_brief")
+    if intent in {"general_operations_brief", "inventory_check", "overdue_invoices"} and not structured_summary.get("plan"):
+        return (
+            "You are Beelzebub, a helpful AI business operations assistant speaking directly to the business owner. "
+            "Answer the owner's question in clear, plain, conversational English using ONLY the verified facts below. "
+            "Do NOT output raw dictionary keys like 'Plan: None', 'Verification Notes', or 'Approval Request Count: 0'. "
+            "Name specific products (with SKU), explain what needs attention right now, and give clear next actions "
+            "(such as which tab to open: 'Inventory & Suppliers', 'Approvals & POs', or 'Invoices').\n\n"
+            f"Owner asked: {user_request}\n"
+            f"Verified business snapshot: {structured_summary}"
+        )
+
+    return (
+        "You are Beelzebub, an executive business operations assistant. "
+        "Write a short, crisp 3-5 bullet summary in plain English using ONLY the verified numbers below. "
+        "Format currency to 2 decimal places (e.g. AED 9,631.13). "
+        "Focus on key purchasing decisions, lead-time vs price trade-offs, demand/lead-time stockout warnings, "
+        "excluded items (with product names), overdue invoice cash-flow alerts, and remind the owner that draft POs "
+        "await approval in Approvals & POs. Do NOT invent numbers or output 'None' placeholders.\n\n"
+        f"Owner request: {user_request}\n"
+        f"Verified operational data: {structured_summary}"
+    )
+
+
 def generate_briefing_with_local_llm(
     *,
     user_request: str,
     structured_summary: dict,
     use_llm: bool = True,
+    model_name: str | None = None,
 ) -> tuple[str, bool]:
     """Generate a concise business briefing from verified Python numbers."""
     fallback = _deterministic_briefing(structured_summary)
@@ -123,51 +267,98 @@ def generate_briefing_with_local_llm(
         return fallback, False
 
     try:
-        llm = build_local_ollama_chat()
-        prompt = (
-            "You are Beelzebub, an executive business operations assistant. "
-            "Write a short, crisp 3-5 bullet summary using ONLY the verified numbers below. "
-            "Format currency to 2 decimal places (e.g. AED 9,631.13). "
-            "Focus on key decisions, lead-time vs price trade-offs, excluded items, "
-            "overdue invoice cash-flow alerts, and remind the owner that draft POs await approval. "
-            "Do NOT list every line item or invent any numbers.\n\n"
-            f"Owner request: {user_request}\n"
-            f"Verified operational data: {structured_summary}"
-        )
-        response = llm.invoke(prompt)
-        text = getattr(response, "content", "") or ""
-        text = text.strip()
+        llm = build_local_ollama_chat(model_name)
+        response = llm.invoke(_briefing_prompt(user_request, structured_summary))
+        text = (getattr(response, "content", "") or "").strip()
         return (text, True) if text else (fallback, False)
     except Exception:
         return fallback, False
+
+
+def stream_briefing_with_local_llm(
+    *,
+    user_request: str,
+    structured_summary: dict,
+    use_llm: bool = True,
+    model_name: str | None = None,
+) -> Iterator[str]:
+    """Stream executive briefing tokens from local Ollama with deterministic fallback."""
+    fallback = _deterministic_briefing(structured_summary)
+    if not use_llm:
+        yield fallback
+        return
+
+    try:
+        llm = build_local_ollama_chat(model_name)
+        emitted = False
+        for chunk in llm.stream(_briefing_prompt(user_request, structured_summary)):
+            token = getattr(chunk, "content", "") or ""
+            if token:
+                emitted = True
+                yield token
+        if not emitted:
+            yield fallback
+    except Exception:
+        yield fallback
 
 
 def _deterministic_briefing(summary: dict) -> str:
     parts: list[str] = []
     low_count = summary.get("low_stock_count", 0)
     oos_count = summary.get("out_of_stock_count", 0)
-    parts.append(
-        f"Inventory check: {low_count} product(s) at or below reorder point ({oos_count} out of stock)."
-    )
+    low_names = summary.get("low_stock_labels", [])
+    missing_sup = summary.get("items_missing_suppliers", [])
+    next_steps = summary.get("recommended_next_steps", [])
+
+    if low_count == 0:
+        parts.append("- **Inventory:** All active products are currently at healthy stock levels.")
+    else:
+        names_text = f" ({', '.join(low_names[:4])})" if low_names else ""
+        parts.append(
+            f"- **Inventory Attention:** {low_count} product(s) need restocking{names_text}, with {oos_count} currently out of stock."
+        )
+
+    if missing_sup:
+        parts.append(
+            f"- **Missing Suppliers:** {', '.join(missing_sup)} have no active supplier offer yet—add a supplier & price offer in **Inventory & Suppliers** so Beelzebub can include them in purchase plans."
+        )
+
+    demand_warnings = summary.get("demand_warnings", [])
+    if demand_warnings:
+        parts.append(f"- **Demand & Lead-Time Alert:** {'; '.join(demand_warnings)}.")
+
+    saved_budget = summary.get("saved_purchasing_budget")
+    currency_code = summary.get("currency_code") or "AED"
 
     plan = summary.get("plan")
     if plan:
         currency = plan["currency_code"]
         parts.append(
-            f"Budget allocation: {plan['total_allocated']} {currency} allocated out of "
-            f"{plan['budget']} {currency} across {len(plan['proposed_orders'])} supplier draft(s) "
-            f"(remaining: {plan['remaining_budget']} {currency})."
+            f"- **Budget Plan:** Allocated {currency} {float(plan['total_allocated']):,.2f} of "
+            f"{currency} {float(plan['budget']):,.2f} across {len(plan['proposed_orders'])} supplier draft(s) "
+            f"(remaining: {currency} {float(plan['remaining_budget']):,.2f})."
         )
         if plan["excluded_items"]:
-            excluded_skus = ", ".join(item["sku"] for item in plan["excluded_items"])
-            parts.append(f"Excluded items: {excluded_skus}.")
+            excluded_labels = ", ".join(
+                f"{item['product_name']} ({item['sku']})" for item in plan["excluded_items"]
+            )
+            parts.append(f"- **Excluded Items:** {excluded_labels}.")
+    elif saved_budget is not None:
+        parts.append(
+            f"- **Available Purchasing Budget:** {currency_code} {float(saved_budget):,.2f} is saved for this business."
+        )
 
     overdue_count = summary.get("overdue_invoices_count", 0)
     if overdue_count:
-        parts.append(f"Finance alert: {overdue_count} overdue customer invoice(s) need follow-up.")
+        parts.append(
+            f"- **Receivables Alert:** {overdue_count} overdue customer invoice(s) need follow-up in **Invoices**."
+        )
 
     if summary.get("approval_request_count", 0) > 0:
         parts.append(
-            f"Prepared {summary['approval_request_count']} purchase order draft(s) in PENDING_APPROVAL."
+            f"- **Next Step:** Open **Approvals & POs** to review and approve {summary['approval_request_count']} draft purchase order(s)."
         )
-    return " ".join(parts)
+    elif next_steps:
+        parts.append(f"- **What To Do Next:** {' '.join(next_steps)}")
+
+    return "\n".join(parts)

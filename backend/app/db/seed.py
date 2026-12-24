@@ -1,8 +1,8 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_password
@@ -12,6 +12,7 @@ from app.models import (
     BusinessMembership,
     Customer,
     InventoryLocation,
+    InventoryMovement,
     Invoice,
     InvoicePayment,
     Product,
@@ -26,10 +27,70 @@ DEMO_BUSINESS_NAME = "Gulf Spark Electronics LLC"
 DEMO_USER_PASSWORD = "DemoPass123!"
 
 
+def _ensure_demo_sales_velocity(db: Session, business_id: uuid.UUID) -> None:
+    """Idempotently seed 30-day STOCK_SOLD history if none exists yet."""
+    existing_sales = db.scalar(
+        select(func.count(InventoryMovement.id)).where(
+            InventoryMovement.business_id == business_id,
+            InventoryMovement.movement_type == "STOCK_SOLD",
+        )
+    )
+    if existing_sales and existing_sales > 0:
+        return
+
+    location = db.scalar(
+        select(InventoryLocation).where(InventoryLocation.business_id == business_id)
+    )
+    owner = db.scalar(select(User).where(User.email == "owner@gulfspark.ae"))
+    if location is None:
+        return
+
+    # Receive extra buffer then record historical sales so ending balances remain identical
+    # while establishing realistic 30-day daily sales velocity.
+    sales_specs = [
+        ("GS-USBC-2M", Decimal("300.000")),  # 10/day -> 2.0 days left vs 6d lead time
+        ("GS-PB-10K", Decimal("90.000")),    # 3/day  -> 4.0 days left vs 7d lead time
+        ("GS-HDMI-3M", Decimal("180.000")),  # 6/day  -> 5.0 days left vs 2d lead time
+        ("GS-ANC-01", Decimal("60.000")),    # 2/day  -> 5.0 days left vs 3d lead time
+        ("GS-WALL-20W", Decimal("150.000")), # 5/day  -> 24.0 days left vs 2d lead time (healthy)
+        ("GS-CASE-16P", Decimal("60.000")),  # 2/day  -> 90.0 days left (healthy)
+    ]
+    now = datetime.now(timezone.utc)
+    for idx, (sku, total_sold) in enumerate(sales_specs, start=1):
+        product = db.scalar(
+            select(Product).where(Product.business_id == business_id, Product.sku == sku)
+        )
+        if product is None:
+            continue
+        record_stock_movement(
+            db,
+            business_id=business_id,
+            product_id=product.id,
+            location_id=location.id,
+            movement_type="STOCK_RECEIVED",
+            quantity_change=total_sold,
+            performed_by=owner.id if owner else None,
+            notes="Historical restock prior to 30-day sales window",
+            created_at=now - timedelta(days=31),
+        )
+        record_stock_movement(
+            db,
+            business_id=business_id,
+            product_id=product.id,
+            location_id=location.id,
+            movement_type="STOCK_SOLD",
+            quantity_change=-total_sold,
+            performed_by=owner.id if owner else None,
+            notes="30-day synthetic retail distribution sales",
+            created_at=now - timedelta(days=idx),
+        )
+
+
 def seed_demo_business(db: Session) -> uuid.UUID:
     """Idempotently seed a synthetic UAE electronics accessories distributor."""
     existing = db.scalar(select(Business).where(Business.name == DEMO_BUSINESS_NAME))
     if existing is not None:
+        _ensure_demo_sales_velocity(db, existing.id)
         return existing.id
 
     business = Business(
@@ -39,6 +100,7 @@ def seed_demo_business(db: Session) -> uuid.UUID:
         phone="+971-4-555-0190",
         currency_code="AED",
         timezone="Asia/Dubai",
+        purchasing_budget=Decimal("10000.0000"),
     )
     db.add(business)
     db.flush()
@@ -444,6 +506,7 @@ def seed_demo_business(db: Session) -> uuid.UUID:
         ]
     )
     db.flush()
+    _ensure_demo_sales_velocity(db, business.id)
     return business.id
 
 

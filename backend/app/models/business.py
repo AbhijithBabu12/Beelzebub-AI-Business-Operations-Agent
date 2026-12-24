@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, String, Uuid
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Numeric, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -9,6 +10,12 @@ from app.db.base import Base
 
 class Business(Base):
     __tablename__ = "businesses"
+    __table_args__ = (
+        CheckConstraint(
+            "purchasing_budget IS NULL OR purchasing_budget >= 0",
+            name="ck_business_budget_non_negative",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True),
@@ -46,6 +53,11 @@ class Business(Base):
         String(50),
         nullable=False,
         default="Asia/Dubai",
+    )
+
+    purchasing_budget: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 4),
+        nullable=True,
     )
 
     is_active: Mapped[bool] = mapped_column(

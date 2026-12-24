@@ -4,6 +4,7 @@ export interface BusinessSummary {
   industry: string | null;
   currency_code: string;
   timezone: string;
+  purchasing_budget: string | null;
   role: string;
 }
 
@@ -14,10 +15,19 @@ export interface UserMe {
   businesses: BusinessSummary[];
 }
 
+export interface BusinessMember {
+  user_id: string;
+  email: string;
+  full_name: string;
+  role: string;
+  is_active: boolean;
+}
+
 export interface Overview {
   business_id: string;
   business_name: string;
   currency_code: string;
+  purchasing_budget: string | null;
   total_products: number;
   low_stock_count: number;
   out_of_stock_count: number;
@@ -26,6 +36,12 @@ export interface Overview {
   overdue_invoices_count: number;
   overdue_balance_total: string;
   default_location_id: string | null;
+}
+
+export interface ProductCategory {
+  id: string;
+  name: string;
+  description: string | null;
 }
 
 export interface InventoryProduct {
@@ -43,6 +59,10 @@ export interface InventoryProduct {
   target_stock_quantity: string;
   is_low_stock: boolean;
   is_out_of_stock: boolean;
+  avg_daily_sales: string;
+  days_of_stock_left: string | null;
+  min_lead_time_days: number | null;
+  demand_risk: string;
 }
 
 export interface SupplierOffer {
@@ -115,6 +135,15 @@ export interface BudgetRecommendationPlan {
   excluded_items: ExcludedRecommendation[];
 }
 
+export interface PendingApprovalItem {
+  product_id: string;
+  sku: string;
+  product_name: string;
+  quantity: string;
+  unit_price: string;
+  line_total: string;
+}
+
 export interface PurchaseOrderDetail {
   id: string;
   po_number: string;
@@ -128,15 +157,7 @@ export interface PurchaseOrderDetail {
   total_amount: string;
   notes: string | null;
   created_at: string;
-}
-
-export interface PendingApprovalItem {
-  product_id: string;
-  sku: string;
-  product_name: string;
-  quantity: string;
-  unit_price: string;
-  line_total: string;
+  items: PendingApprovalItem[];
 }
 
 export interface PendingApprovalDetail {
@@ -151,6 +172,16 @@ export interface PendingApprovalDetail {
   currency_code: string;
   total_amount: string;
   items: PendingApprovalItem[];
+}
+
+export interface Customer {
+  id: string;
+  customer_code: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  billing_address: string | null;
+  is_active: boolean;
 }
 
 export interface InvoiceSummary {
@@ -175,6 +206,7 @@ export interface WorkflowSummary {
   status: string;
   user_request: string;
   current_step: string | null;
+  thread_id: string | null;
   started_at: string;
   completed_at: string | null;
   events_count: number;
@@ -192,12 +224,15 @@ export interface AuditLogEntry {
 
 export interface AgentRunResponse {
   workflow_id: string;
+  thread_id: string;
   status: string;
   intent: string;
+  model_used: string;
   budget_amount: string | null;
   currency_code: string;
   explanation: string;
   verification_notes: string[];
+  demand_warnings: string[];
   recommendation_plan: BudgetRecommendationPlan | null;
   created_purchase_orders: Array<{
     id: string;
@@ -254,15 +289,124 @@ export const api = {
       body: JSON.stringify({ email, password }),
     }),
 
+  register: (payload: {
+    email: string;
+    password: string;
+    full_name: string;
+    business_name: string;
+    industry?: string;
+    currency_code?: string;
+    purchasing_budget?: string | null;
+  }) =>
+    request<{ access_token: string; token_type: string }>('/api/v1/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   me: (token: string) => request<UserMe>('/api/v1/auth/me', {}, token),
+
+  createBusiness: (
+    token: string,
+    payload: {
+      name: string;
+      industry?: string;
+      currency_code: string;
+      purchasing_budget?: string | null;
+    },
+  ) =>
+    request<BusinessSummary>(
+      '/api/v1/businesses',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  updateBusinessBudget: (
+    token: string,
+    businessId: string,
+    purchasingBudget: string | null,
+  ) =>
+    request<BusinessSummary>(
+      `/api/v1/businesses/${businessId}/budget`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ purchasing_budget: purchasingBudget }),
+      },
+      token,
+    ),
+
+  listMembers: (token: string, businessId: string) =>
+    request<BusinessMember[]>(`/api/v1/businesses/${businessId}/members`, {}, token),
+
+  inviteMember: (
+    token: string,
+    businessId: string,
+    payload: { email: string; full_name: string; role: string; password?: string },
+  ) =>
+    request<BusinessMember>(
+      `/api/v1/businesses/${businessId}/members`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
 
   overview: (token: string, businessId: string) =>
     request<Overview>(`/api/v1/businesses/${businessId}/overview`, {}, token),
+
+  categories: (token: string, businessId: string) =>
+    request<ProductCategory[]>(`/api/v1/businesses/${businessId}/categories`, {}, token),
+
+  createCategory: (
+    token: string,
+    businessId: string,
+    payload: { name: string; description?: string },
+  ) =>
+    request<ProductCategory>(
+      `/api/v1/businesses/${businessId}/categories`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
 
   inventoryProducts: (token: string, businessId: string) =>
     request<InventoryProduct[]>(
       `/api/v1/businesses/${businessId}/inventory/products`,
       {},
+      token,
+    ),
+
+  createProduct: (
+    token: string,
+    businessId: string,
+    payload: {
+      sku: string;
+      name: string;
+      category_id?: string | null;
+      unit_cost?: string;
+      selling_price?: string;
+      reorder_point: string;
+      target_stock_quantity: string;
+      initial_stock: string;
+    },
+  ) =>
+    request<InventoryProduct>(
+      `/api/v1/businesses/${businessId}/products`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  updateProduct: (
+    token: string,
+    businessId: string,
+    productId: string,
+    payload: {
+      name?: string;
+      unit_cost?: string;
+      selling_price?: string;
+      reorder_point?: string;
+      target_stock_quantity?: string;
+    },
+  ) =>
+    request<InventoryProduct>(
+      `/api/v1/businesses/${businessId}/products/${productId}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
       token,
     ),
 
@@ -298,10 +442,67 @@ export const api = {
   suppliers: (token: string, businessId: string) =>
     request<SupplierSummary[]>(`/api/v1/businesses/${businessId}/suppliers`, {}, token),
 
+  createSupplier: (
+    token: string,
+    businessId: string,
+    payload: { name: string; email?: string; phone?: string },
+  ) =>
+    request<SupplierSummary>(
+      `/api/v1/businesses/${businessId}/suppliers`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  upsertSupplierOffer: (
+    token: string,
+    businessId: string,
+    payload: {
+      supplier_id: string;
+      product_id: string;
+      unit_price: string;
+      minimum_order_quantity: string;
+      pack_size: string;
+      lead_time_days: number;
+      availability_status: string;
+    },
+  ) =>
+    request(
+      `/api/v1/businesses/${businessId}/supplier-products`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
   purchaseOrders: (token: string, businessId: string) =>
     request<PurchaseOrderDetail[]>(
       `/api/v1/businesses/${businessId}/purchase-orders`,
       {},
+      token,
+    ),
+
+  updatePurchaseOrder: (
+    token: string,
+    businessId: string,
+    poId: string,
+    payload: {
+      items: Array<{
+        product_id: string;
+        quantity: string;
+        unit_price: string;
+        tax_rate: string;
+      }>;
+      notes?: string;
+    },
+  ) =>
+    request(
+      `/api/v1/businesses/${businessId}/purchase-orders/${poId}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  submitPurchaseOrder: (token: string, businessId: string, poId: string) =>
+    request(
+      `/api/v1/businesses/${businessId}/purchase-orders/${poId}/submit`,
+      { method: 'POST' },
       token,
     ),
 
@@ -341,6 +542,40 @@ export const api = {
       token,
     ),
 
+  customers: (token: string, businessId: string) =>
+    request<Customer[]>(`/api/v1/businesses/${businessId}/customers`, {}, token),
+
+  createCustomer: (
+    token: string,
+    businessId: string,
+    payload: { customer_code: string; name: string; email?: string; phone?: string },
+  ) =>
+    request<Customer>(
+      `/api/v1/businesses/${businessId}/customers`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  allInvoices: (token: string, businessId: string) =>
+    request<InvoiceSummary[]>(`/api/v1/businesses/${businessId}/invoices`, {}, token),
+
+  createInvoice: (
+    token: string,
+    businessId: string,
+    payload: {
+      customer_id: string;
+      invoice_number: string;
+      invoice_date: string;
+      due_date: string;
+      total_amount: string;
+    },
+  ) =>
+    request<InvoiceSummary>(
+      `/api/v1/businesses/${businessId}/invoices`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
   overdueInvoices: (token: string, businessId: string) =>
     request<InvoiceSummary[]>(
       `/api/v1/businesses/${businessId}/invoices/overdue`,
@@ -366,14 +601,80 @@ export const api = {
   auditLogs: (token: string, businessId: string) =>
     request<AuditLogEntry[]>(`/api/v1/businesses/${businessId}/audit-logs`, {}, token),
 
-  runAgent: (
-    token: string,
-    businessId: string,
-    payload: { message: string; create_draft_pos: boolean; use_llm: boolean },
-  ) =>
-    request<AgentRunResponse>(
-      `/api/v1/businesses/${businessId}/agent/run`,
-      { method: 'POST', body: JSON.stringify(payload) },
+  agentModels: (token: string, businessId: string) =>
+    request<{ default_model: string; models: string[] }>(
+      `/api/v1/businesses/${businessId}/agent/models`,
+      {},
       token,
     ),
+
+  streamAgent: async (
+    token: string,
+    businessId: string,
+    payload: {
+      message: string;
+      create_draft_pos: boolean;
+      use_llm: boolean;
+      thread_id?: string | null;
+      model_name?: string | null;
+    },
+    handlers: {
+      onStatus: (step: string, label: string) => void;
+      onToken: (tokenChunk: string) => void;
+    },
+  ): Promise<AgentRunResponse> => {
+    const res = await fetch(`${API_BASE}/api/v1/businesses/${businessId}/agent/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok || !res.body) {
+      throw new Error(`Agent stream failed (${res.status})`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalResult: AgentRunResponse | null = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data: ')) continue;
+        const evt = JSON.parse(line.slice(6)) as {
+          type: string;
+          step?: string;
+          label?: string;
+          token?: string;
+          data?: AgentRunResponse;
+          detail?: string;
+        };
+        if (evt.type === 'status' && evt.step && evt.label) {
+          handlers.onStatus(evt.step, evt.label);
+        } else if (evt.type === 'token' && evt.token) {
+          handlers.onToken(evt.token);
+        } else if (evt.type === 'result' && evt.data) {
+          finalResult = evt.data;
+        } else if (evt.type === 'error') {
+          throw new Error(evt.detail ?? 'Agent execution error');
+        }
+      }
+    }
+
+    if (!finalResult) {
+      throw new Error('Agent stream ended without a final result.');
+    }
+    return finalResult;
+  },
 };
