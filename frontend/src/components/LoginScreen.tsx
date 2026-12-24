@@ -68,16 +68,16 @@ export function LoginScreen({ onLogin, onRegister }: LoginScreenProps) {
     <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#121212] px-4 py-10">
       <div className="pointer-events-none fixed inset-0 z-0">
         <DotField
-          dotRadius={1.35}
+          dotRadius={1.4}
           dotSpacing={26}
           pattern="grid"
           gradientFrom="#4ade80"
           gradientTo="#059669"
           glowColor="#4ade80"
-          glowIntensity={0}
-          baseOpacity={0.12}
-          opacity={0.6}
-          interactive={false}
+          glowIntensity={0.75}
+          baseOpacity={0.13}
+          opacity={0.72}
+          interactive
         />
       </div>
 

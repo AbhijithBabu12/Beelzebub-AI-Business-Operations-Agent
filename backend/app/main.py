@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -33,6 +33,16 @@ def handle_not_found_error(_request: Request, exc: NotFoundError) -> JSONRespons
         status_code=status.HTTP_404_NOT_FOUND,
         content={"detail": str(exc)},
     )
+
+
+@app.get("/", include_in_schema=False)
+def root_status() -> dict[str, str]:
+    return {"status": "ok", "app": settings.app_name, "service": "api"}
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> Response:
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.get("/health", tags=["system"])

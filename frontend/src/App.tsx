@@ -320,16 +320,16 @@ export function App() {
       <div className="relative min-h-screen bg-[#121212] text-[#f0f0f0]">
         <div className="pointer-events-none fixed inset-0 z-0">
           <DotField
-            dotRadius={1.3}
+            dotRadius={1.35}
             dotSpacing={28}
             pattern="grid"
             gradientFrom="#4ade80"
             gradientTo="#059669"
             glowColor="#4ade80"
-            glowIntensity={0}
+            glowIntensity={0.75}
             baseOpacity={0.11}
-            opacity={0.55}
-            interactive={false}
+            opacity={0.65}
+            interactive
           />
         </div>
 
