@@ -5,6 +5,12 @@
     <strong>Local-first AI operations command center for small retail and distribution businesses</strong><br />
     Deterministic business math · Multi-tenant PostgreSQL truth · LangGraph + Local Ollama (<code>qwen2.5:1.5b</code>) · Human-approved execution
   </p>
+  <p>
+    <strong>Live Frontend:</strong>
+    <a href="https://beelzebub-ai-business-operations-agent.pages.dev" target="_blank" rel="noopener noreferrer">
+      https://beelzebub-ai-business-operations-agent.pages.dev
+    </a>
+  </p>
 </div>
 
 ---
@@ -23,10 +29,10 @@ Small retail and distribution businesses run on thin margins and messy spreadshe
 
 ## System Architecture & Live Hybrid Deployment
 
-Beelzebub separates the **public static web UI** from the **private local backend & AI engine**:
+Beelzebub separates the **public static web UI** (deployed at [beelzebub-ai-business-operations-agent.pages.dev](https://beelzebub-ai-business-operations-agent.pages.dev)) from the **private local backend & AI engine**:
 
 ```text
-Browser (Cloudflare Pages: *.pages.dev)
+Browser (Cloudflare Pages: https://beelzebub-ai-business-operations-agent.pages.dev)
    │
    ▼  HTTPS (Tailscale Funnel: https://<machine>.<tailnet>.ts.net)
 FastAPI Backend (Local Laptop · 127.0.0.1:8000)
@@ -46,11 +52,15 @@ Once signed in, every screen shares a live **5-card KPI header** (**Low / At-Ris
 - Supports both **Sign In** and **Create Account + Business** (setting business name, currency such as `AED`, `USD`, `EUR`, or `INR`, and optional starting **Purchasing Budget**).
 - Includes show/hide password toggle and one-click **Demo Account** quick-fill buttons (`Owner`, `Manager`, `Staff`) for `Gulf Spark Electronics LLC`.
 
+![Sign In and Business Onboarding](docs/screenshots/01-login.png)
+
 ### 2. Command (LangGraph AI Operations Orchestrator)
 - **Live SSE Streaming & Multi-Turn Memory:** Streams each LangGraph node step (`extract_intent` → `gather_business_context` → `build_recommendation_plan` → `verify_policy_and_math` → `stream_briefing`) backed by PostgreSQL thread checkpoints (`PostgresSaver`), so follow-ups like excluding a supplier remember prior context.
 - **Saved Budget Awareness:** Uses your company's saved **Purchasing Budget** automatically when you ask for reorder help without specifying an amount, or lets a typed budget in chat override it for that run.
 - **Bounded Policy Verifier Loop:** Checks budget limits, MOQs, and pack sizes; if urgent items were dropped under a tight budget, it automatically retries with cost-optimized supplier selection.
 - **Plain-English Briefings & Cards:** Conversational queries (like *"What should I do now?"*) return clear operational next steps naming products (`Name (SKU)`), missing-supplier alerts, demand warnings, proposed PO breakdowns, and excluded items.
+
+![Command — LangGraph AI Operations Orchestrator](docs/screenshots/02-command.png)
 
 ### 3. Inventory & Suppliers
 - **30-Day Sales Demand Forecasting:** Computes average daily sales (`STOCK_SOLD` over 30 days) and **Days Left** (`available / daily_sales`), automatically flagging `OUT_OF_STOCK`, `LOW_STOCK`, and `LEAD_TIME_RISK` (when days of stock left are fewer than the fastest supplier lead time).
@@ -58,16 +68,24 @@ Once signed in, every screen shares a live **5-card KPI header** (**Low / At-Ris
 - **Proactive 1-Click `Generate Draft PO`:** When inspecting any at-risk SKU (`OUT_OF_STOCK`, `LOW_STOCK`, or `LEAD_TIME_RISK`), eligible **Supplier Offers** immediately provide a 1-click **`Generate Draft PO`** button that respects MOQ, pack size, and your saved **Purchasing Budget** and queues the PO straight into **Approvals & POs**.
 - **Append-Only Stock Ledger:** Record `STOCK_RECEIVED`, `STOCK_SOLD`, `STOCK_RESERVED`, `STOCK_RELEASED`, or `STOCK_ADJUSTMENT` movements with row-level database locking (`SELECT ... FOR UPDATE`).
 
+![Inventory and Suppliers](docs/screenshots/03-inventory-suppliers.png)
+
 ### 4. Approvals & POs
 - **Role-Based Sign-Off:** `OWNER`, `ADMIN`, and `MANAGER` can approve or reject pending purchase orders; `STAFF` is blocked (`403` / rule enforcement).
 - **SHA-256 Version & Tamper Protection:** Each `ApprovalRequest` locks onto an exact PO `version` and canonical `content_hash`. Editing quantities on a PO bumps `version`, marks stale pending approvals `INVALIDATED`, and sets the PO to `REQUIRES_REVIEW` until re-submitted.
 - **Controlled Stock Execution:** Clicking **`Execute & Receive Stock`** transitions an approved PO to `RECORDED` and writes `STOCK_RECEIVED` movements directly into warehouse balances.
 
+![Approvals and Purchase Orders](docs/screenshots/04-approvals-pos.png)
+
 ### 5. Invoices
 - Create **Customers** and **Customer Invoices**, filter **All** vs. **Overdue** invoices (computed in each business's timezone), and record partial or full payments while blocking overpayments or cancelled-invoice payments.
 
+![Invoices and Receivables Monitoring](docs/screenshots/05-invoices.png)
+
 ### 6. Audit History
 - Displays every **LangGraph Workflow** trace (status, thread ID, step events) alongside the immutable **Audit Log** timeline recording `USER` and `AGENT` mutations across inventory, budgets, POs, approvals, and team changes.
+
+![Audit History and Agent Workflows](docs/screenshots/06-audit-history.png)
 
 ---
 
@@ -164,8 +182,10 @@ Because PostgreSQL and Ollama run privately on your machine, you can deploy the 
 3. **Allow Your Deployed Frontend in `.env`:**
    Update `CORS_ORIGINS` in `.env` (no trailing `/`) and restart `uvicorn`:
    ```env
-   CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,https://<your-project>.pages.dev
+   CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,https://beelzebub-ai-business-operations-agent.pages.dev
    ```
+
+> **Live Deployment Note:** The web UI is hosted at [https://beelzebub-ai-business-operations-agent.pages.dev](https://beelzebub-ai-business-operations-agent.pages.dev) and connects to the host machine's local FastAPI, PostgreSQL 16, and Ollama backend when the host machine and Tailscale Funnel are online.
 
 ---
 
@@ -225,7 +245,7 @@ Beelzebub-AI-Business-Operations-Agent/
 │   │   └── workflows/       # LangGraph orchestrator, SSE streaming & local Ollama integration
 │   ├── migrations/          # Alembic database migrations (head: c4a91f7e2d01)
 │   └── tests/               # Pytest suite (47 tests)
-├── docs/                    # Architecture & design documentation
+├── docs/                    # Architecture, design docs & UI screenshots (`docs/screenshots/`)
 ├── frontend/                # React 19 + Vite + TypeScript + Tailwind v4 + React Bits UI
 ├── docker-compose.yml       # PostgreSQL 16 container (port 55432)
 └── .env.example             # Environment configuration template
