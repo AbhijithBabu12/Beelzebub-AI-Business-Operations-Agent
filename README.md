@@ -10,6 +10,7 @@
     <a href="https://beelzebub-ai-business-operations-agent.pages.dev" target="_blank" rel="noopener noreferrer">
       https://beelzebub-ai-business-operations-agent.pages.dev
     </a>
+    · <strong>License:</strong> <a href="LICENSE">Apache-2.0</a>
   </p>
 </div>
 
@@ -248,5 +249,12 @@ Beelzebub-AI-Business-Operations-Agent/
 ├── docs/                    # Architecture, design docs & UI screenshots (`docs/screenshots/`)
 ├── frontend/                # React 19 + Vite + TypeScript + Tailwind v4 + React Bits UI
 ├── docker-compose.yml       # PostgreSQL 16 container (port 55432)
+├── LICENSE                  # Apache License 2.0
 └── .env.example             # Environment configuration template
 ```
+
+---
+
+## License
+
+This project is licensed under the **Apache License 2.0** — see the [LICENSE](LICENSE) file for details.
