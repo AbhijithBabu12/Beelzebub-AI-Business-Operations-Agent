@@ -12,7 +12,11 @@ import {
   Wallet,
 } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import type { AgentRunResponse } from '../lib/api';
+import type {
+  AgentRunResponse,
+  PendingApprovalDetail,
+  PurchaseOrderDetail,
+} from '../lib/api';
 import { triggerHaptic } from '../lib/haptics';
 import { FormattedBriefing } from './FormattedBriefing';
 import { MotionButton } from './MotionButton';
@@ -30,6 +34,8 @@ interface AgentConsoleProps {
   threadId: string | null;
   currencyCode: string;
   purchasingBudget: string | null;
+  purchaseOrders: PurchaseOrderDetail[];
+  pendingApprovals: PendingApprovalDetail[];
   canEditBudget: boolean;
   onSaveBudget: (budget: string | null) => Promise<void>;
   availableModels: string[];
@@ -109,6 +115,8 @@ export function AgentConsole({
   threadId,
   currencyCode,
   purchasingBudget,
+  purchaseOrders,
+  pendingApprovals,
   canEditBudget,
   onSaveBudget,
   availableModels,
@@ -436,6 +444,29 @@ export function AgentConsole({
       {orderedTurns.map((turn, idx) => {
         const isNewest = idx === 0;
         const res = turn.response;
+        const pendingIds = new Set(pendingApprovals.map((a) => a.id));
+        const livePendingCount = res.approval_requests.filter((req) =>
+          pendingIds.has(req.id),
+        ).length;
+        const linkedPos = res.created_purchase_orders
+          .map((created) => purchaseOrders.find((po) => po.id === created.id))
+          .filter((po): po is PurchaseOrderDetail => Boolean(po));
+
+        let liveStatus = res.status;
+        if (linkedPos.length > 0) {
+          if (livePendingCount > 0) {
+            liveStatus = 'WAITING_FOR_APPROVAL';
+          } else if (linkedPos.every((po) => po.status === 'RECORDED')) {
+            liveStatus = 'RECORDED';
+          } else if (linkedPos.every((po) => po.status === 'APPROVED')) {
+            liveStatus = 'APPROVED';
+          } else if (linkedPos.every((po) => po.status === 'REJECTED')) {
+            liveStatus = 'REJECTED';
+          } else if (linkedPos.some((po) => po.status === 'REQUIRES_REVIEW')) {
+            liveStatus = 'REQUIRES_REVIEW';
+          }
+        }
+
         return (
           <motion.div
             key={turn.id}
@@ -464,13 +495,13 @@ export function AgentConsole({
                     className="h-5 w-auto object-contain"
                   />
                   <span className="text-sm font-semibold text-white">Beelzebub</span>
-                  <StatusBadge status={res.status} />
+                  <StatusBadge status={liveStatus} />
                   <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-neutral-400">
                     {res.intent.replace(/_/g, ' ')} · {res.model_used}
                   </span>
                 </div>
 
-                {res.approval_requests.length > 0 && (
+                {livePendingCount > 0 ? (
                   <MotionButton
                     type="button"
                     variant="warning"
@@ -481,9 +512,40 @@ export function AgentConsole({
                       onOpenApprovals();
                     }}
                   >
-                    Review {res.approval_requests.length} Pending Approval(s)
+                    Review {livePendingCount} Pending Approval(s)
                   </MotionButton>
-                )}
+                ) : liveStatus === 'APPROVED' ? (
+                  <MotionButton
+                    type="button"
+                    variant="primary"
+                    size="xs"
+                    icon={<CheckCircle2 className="size-3.5" />}
+                    onClick={() => {
+                      triggerHaptic('light');
+                      onOpenApprovals();
+                    }}
+                  >
+                    Approved · Execute in Approvals & POs
+                  </MotionButton>
+                ) : liveStatus === 'RECORDED' ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#4ade80]/30 bg-[#4ade80]/10 px-3 py-1 text-xs font-medium text-[#4ade80]">
+                    <CheckCircle2 className="size-3.5" />
+                    Executed & Stock Received
+                  </span>
+                ) : liveStatus === 'REQUIRES_REVIEW' ? (
+                  <MotionButton
+                    type="button"
+                    variant="warning"
+                    size="xs"
+                    icon={<FileCheck2 className="size-3.5" />}
+                    onClick={() => {
+                      triggerHaptic('light');
+                      onOpenApprovals();
+                    }}
+                  >
+                    Resubmit in Approvals & POs
+                  </MotionButton>
+                ) : null}
               </div>
 
               {res.demand_warnings.length > 0 && (

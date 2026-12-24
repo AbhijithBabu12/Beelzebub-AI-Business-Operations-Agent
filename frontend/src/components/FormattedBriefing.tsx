@@ -1,17 +1,36 @@
 import type { ReactNode } from 'react';
 
 function renderInlineBold(text: string): ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  // Collapse doubled/escaped markdown asterisks (e.g. "****Topic:****" or "\*\*")
+  const normalized = text.replace(/\\?\*{3,}/g, '**').replace(/\\\*\*/g, '**');
+  const parts = normalized.split(/(\*\*[^*]+\*\*)/g);
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
         <strong key={idx} className="font-semibold text-white">
-          {part.slice(2, -2)}
+          {part.slice(2, -2).replace(/\*\*/g, '')}
         </strong>
       );
     }
-    return <span key={idx}>{part}</span>;
+    return <span key={idx}>{part.replace(/\*\*/g, '')}</span>;
   });
+}
+
+function renderBulletContent(content: string): ReactNode {
+  const cleaned = content.replace(/\\?\*{3,}/g, '**').replace(/\\\*\*/g, '**');
+  if (cleaned.includes('**')) {
+    return renderInlineBold(cleaned);
+  }
+  const colonIdx = cleaned.indexOf(':');
+  if (colonIdx > 0 && colonIdx < 36) {
+    return (
+      <>
+        <strong className="font-semibold text-white">{cleaned.slice(0, colonIdx + 1)}</strong>
+        <span>{cleaned.slice(colonIdx + 1)}</span>
+      </>
+    );
+  }
+  return <span>{cleaned}</span>;
 }
 
 export function FormattedBriefing({ text }: { text: string }) {
@@ -65,7 +84,7 @@ export function FormattedBriefing({ text }: { text: string }) {
                   isNested ? 'size-1 bg-neutral-500' : 'size-1.5 bg-[#4ade80]'
                 }`}
               />
-              <span>{renderInlineBold(content)}</span>
+              <span>{renderBulletContent(content)}</span>
             </div>
           );
         }

@@ -234,12 +234,12 @@ def _briefing_prompt(user_request: str, structured_summary: dict) -> str:
     verified_bullets = _deterministic_briefing(structured_summary)
     return (
         "You are Beelzebub, a clear and practical business operations assistant speaking to the business owner.\n"
-        "Present the verified facts below as clean, readable Markdown bullet points (`- **Section:** ...`).\n"
+        "Present the verified facts below as clean, readable bullet points starting with `- Label: ...`.\n"
         "Rules:\n"
         "- Keep EVERY product name, SKU, supplier name, price, MOQ, lead time, and count EXACTLY as stated.\n"
         f"- Format money clearly with {currency}.\n"
         "- Keep it concise (4-6 bullets total), friendly, and plain English.\n"
-        "- Do NOT add disclaimers, raw variable names, or invent any extra items or prices.\n\n"
+        "- Do NOT wrap headings in extra asterisks (`****` or `***`) and do NOT invent any extra items or prices.\n\n"
         f"Owner question: {user_request}\n\n"
         f"Verified facts:\n{verified_bullets}"
     )
@@ -337,10 +337,20 @@ def _deterministic_briefing(summary: dict) -> str:
     plan = summary.get("plan")
     if plan:
         currency = plan["currency_code"]
+        order_summaries = []
+        for po in plan.get("proposed_orders", []):
+            line_desc = ", ".join(
+                f"{line['qty']}x {line['sku']} @ {currency} {float(line['unit_price']):,.2f}"
+                for line in po.get("lines", [])
+            )
+            order_summaries.append(
+                f"{po['supplier']} ({currency} {float(po['total_amount']):,.2f}, {po['max_lead_time_days']}d lead: {line_desc})"
+            )
+        orders_detail = f" — Chosen supplier(s): {'; '.join(order_summaries)}" if order_summaries else ""
         parts.append(
             f"- **Budget Plan:** Allocated {currency} {float(plan['total_allocated']):,.2f} of "
             f"{currency} {float(plan['budget']):,.2f} across {len(plan['proposed_orders'])} supplier draft(s) "
-            f"(remaining: {currency} {float(plan['remaining_budget']):,.2f})."
+            f"(remaining: {currency} {float(plan['remaining_budget']):,.2f}){orders_detail}."
         )
         if plan["excluded_items"]:
             excluded_labels = ", ".join(

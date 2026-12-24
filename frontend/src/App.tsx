@@ -655,6 +655,8 @@ export function App() {
                   purchasingBudget={
                     overview?.purchasing_budget ?? activeBusiness.purchasing_budget ?? null
                   }
+                  purchaseOrders={purchaseOrders}
+                  pendingApprovals={pendingApprovals}
                   canEditBudget={
                     activeBusiness.role === 'OWNER' ||
                     activeBusiness.role === 'ADMIN' ||
