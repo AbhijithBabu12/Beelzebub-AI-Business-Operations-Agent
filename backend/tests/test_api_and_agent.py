@@ -183,6 +183,30 @@ def test_end_to_end_aed_10000_agent_approval_and_execution(api_context) -> None:
     assert exec_resp.status_code == 200, exec_resp.text
     assert exec_resp.json()["status"] == "RECORDED"
 
+    # Approve and execute any remaining POs from the workflow and verify workflow completes
+    for rem_req in body["approval_requests"][1:]:
+        rem_decide = client.post(
+            f"/api/v1/businesses/{business_id}/approvals/{rem_req['id']}/decide",
+            headers=manager_headers,
+            json={"decision": "APPROVED"},
+        )
+        assert rem_decide.status_code == 200, rem_decide.text
+        rem_exec = client.post(
+            f"/api/v1/businesses/{business_id}/purchase-orders/{rem_req['purchase_order_id']}/execute",
+            headers=owner_headers,
+            json={"location_id": location_id, "receive_stock": True},
+        )
+        assert rem_exec.status_code == 200, rem_exec.text
+
+    with session_factory() as db:
+        wf_after = db.scalar(
+            select(Workflow).where(Workflow.id == uuid.UUID(body["workflow_id"]))
+        )
+        assert wf_after is not None
+        assert wf_after.status == "COMPLETED"
+        assert wf_after.current_step == "executed_and_received"
+        assert wf_after.completed_at is not None
+
     # Verify frontend dashboard read endpoints return consistent state
     overview_resp = client.get(
         f"/api/v1/businesses/{business_id}/overview",

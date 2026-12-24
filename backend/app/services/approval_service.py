@@ -11,6 +11,8 @@ from app.models import (
     BusinessMembership,
     PurchaseOrder,
     PurchaseOrderItem,
+    Workflow,
+    WorkflowEvent,
 )
 from app.services.inventory_service import (
     BusinessRuleError,
@@ -20,6 +22,96 @@ from app.services.inventory_service import (
 from app.services.purchasing_service import compute_po_content_hash
 
 APPROVER_ROLES = {"OWNER", "ADMIN", "MANAGER"}
+
+
+def sync_workflows_for_purchase_order(
+    db: Session,
+    *,
+    business_id: uuid.UUID,
+    purchase_order: PurchaseOrder,
+    event_type: str,
+) -> None:
+    """Update any agent workflow linked to this PO when its approval/execution advances."""
+    wf_ids = list(
+        dict.fromkeys(
+            db.scalars(
+                select(AuditLog.workflow_id).where(
+                    AuditLog.business_id == business_id,
+                    AuditLog.entity_type == "purchase_order",
+                    AuditLog.entity_id == purchase_order.id,
+                    AuditLog.workflow_id.is_not(None),
+                )
+            ).all()
+        )
+    )
+    if not wf_ids:
+        return
+
+    now = datetime.now(timezone.utc)
+    for wf_id in wf_ids:
+        wf = db.scalar(
+            select(Workflow).where(
+                Workflow.id == wf_id,
+                Workflow.business_id == business_id,
+            )
+        )
+        if wf is None or wf.status in {"COMPLETED", "CANCELLED", "FAILED"}:
+            continue
+
+        linked_po_ids = list(
+            dict.fromkeys(
+                db.scalars(
+                    select(AuditLog.entity_id).where(
+                        AuditLog.business_id == business_id,
+                        AuditLog.workflow_id == wf.id,
+                        AuditLog.entity_type == "purchase_order",
+                    )
+                ).all()
+            )
+        )
+        if not linked_po_ids:
+            continue
+
+        po_statuses = list(
+            db.scalars(
+                select(PurchaseOrder.status).where(
+                    PurchaseOrder.business_id == business_id,
+                    PurchaseOrder.id.in_(linked_po_ids),
+                )
+            ).all()
+        )
+        if not po_statuses:
+            continue
+
+        if all(st == "RECORDED" for st in po_statuses):
+            wf.status = "COMPLETED"
+            wf.current_step = "executed_and_received"
+            wf.completed_at = now
+        elif all(st in {"REJECTED", "CANCELLED", "EXPIRED"} for st in po_statuses):
+            wf.status = "CANCELLED"
+            wf.current_step = "rejected"
+            wf.completed_at = now
+        elif any(st == "APPROVED" for st in po_statuses) and not any(
+            st == "PENDING_APPROVAL" for st in po_statuses
+        ):
+            wf.status = "WAITING_FOR_APPROVAL"
+            wf.current_step = "approved_ready_to_execute"
+        elif any(st == "RECORDED" for st in po_statuses):
+            wf.current_step = "partially_executed"
+
+        db.add(
+            WorkflowEvent(
+                business_id=business_id,
+                workflow_id=wf.id,
+                event_type=event_type,
+                step_name=wf.current_step,
+                details={
+                    "po_number": purchase_order.po_number,
+                    "po_status": purchase_order.status,
+                },
+            )
+        )
+    db.flush()
 
 
 def submit_po_for_approval(
@@ -218,6 +310,12 @@ def decide_approval(
             workflow_id=workflow_id,
         )
     )
+    sync_workflows_for_purchase_order(
+        db,
+        business_id=business_id,
+        purchase_order=po,
+        event_type=action,
+    )
     db.flush()
     return approval_decision
 
@@ -310,6 +408,12 @@ def execute_approved_purchase_order(
             },
             workflow_id=workflow_id,
         )
+    )
+    sync_workflows_for_purchase_order(
+        db,
+        business_id=business_id,
+        purchase_order=po,
+        event_type="PURCHASE_ORDER_RECORDED",
     )
     db.flush()
     return po
