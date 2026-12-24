@@ -17,7 +17,7 @@ class Settings(BaseSettings):
 
     llm_provider: str = "ollama"
     llm_base_url: str = "http://localhost:11434"
-    llm_model: str = "qwen2.5-coder:1.5b"
+    llm_model: str = "qwen2.5:1.5b"
     llm_num_ctx: int = 2048
     llm_temperature: float = 0.0
 

@@ -398,6 +398,7 @@ export const api = {
     productId: string,
     payload: {
       name?: string;
+      category_id?: string | null;
       unit_cost?: string;
       selling_price?: string;
       reorder_point?: string;

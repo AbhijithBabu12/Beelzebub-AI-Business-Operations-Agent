@@ -81,7 +81,7 @@ export function App() {
   const [agentThreadId, setAgentThreadId] = useState<string | null>(null);
   const [agentTurns, setAgentTurns] = useState<AgentChatTurn[]>([]);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
-  const [selectedModel, setSelectedModel] = useState<string>('qwen2.5-coder:1.5b');
+  const [selectedModel, setSelectedModel] = useState<string>('');
 
   // Workspace / Team modal
   const [teamModalOpen, setTeamModalOpen] = useState(false);
@@ -137,7 +137,7 @@ export function App() {
         setAuditLogs(logs);
         setAvailableModels(modInfo.models);
         setSelectedModel((prev) =>
-          modInfo.models.includes(prev) ? prev : modInfo.default_model,
+          prev && modInfo.models.includes(prev) ? prev : modInfo.default_model,
         );
       } catch (err) {
         showToast('error', err instanceof Error ? err.message : 'Failed to load workspace');

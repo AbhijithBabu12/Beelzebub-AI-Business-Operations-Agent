@@ -81,6 +81,8 @@ export function InventoryView({
   const [sku, setSku] = useState('');
   const [prodName, setProdName] = useState('');
   const [catId, setCatId] = useState('');
+  const [creatingNewCat, setCreatingNewCat] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
   const [unitCost, setUnitCost] = useState('');
   const [sellingPrice, setSellingPrice] = useState('');
   const [reorderPt, setReorderPt] = useState('');
@@ -209,16 +211,31 @@ export function InventoryView({
     }
   };
 
+  const resolveSelectedCategoryId = async (): Promise<string | null> => {
+    if (creatingNewCat || categories.length === 0) {
+      const trimmed = newCatName.trim();
+      if (!trimmed) return null;
+      const existing = categories.find(
+        (c) => c.name.toLowerCase() === trimmed.toLowerCase(),
+      );
+      if (existing) return existing.id;
+      const created = await api.createCategory(token, businessId, { name: trimmed });
+      return created.id;
+    }
+    return catId || null;
+  };
+
   const handleSaveModal = async (e: FormEvent) => {
     e.preventDefault();
     setSavingModal(true);
     triggerHaptic('medium');
     try {
       if (modal === 'product') {
+        const resolvedCatId = await resolveSelectedCategoryId();
         await api.createProduct(token, businessId, {
           sku,
           name: prodName,
-          category_id: catId || null,
+          category_id: resolvedCatId,
           unit_cost: unitCost || undefined,
           selling_price: sellingPrice || undefined,
           reorder_point: reorderPt || '0',
@@ -227,8 +244,10 @@ export function InventoryView({
         });
         onToast('success', `Created product ${prodName} (${sku})`);
       } else if (modal === 'editProduct' && selectedProduct) {
+        const resolvedCatId = await resolveSelectedCategoryId();
         await api.updateProduct(token, businessId, selectedProduct.product_id, {
           name: prodName,
+          category_id: resolvedCatId,
           unit_cost: unitCost || undefined,
           selling_price: sellingPrice || undefined,
           reorder_point: reorderPt,
@@ -290,6 +309,8 @@ export function InventoryView({
     setSku('');
     setProdName('');
     setCatId('');
+    setNewCatName('');
+    setCreatingNewCat(categories.length === 0);
     setUnitCost('');
     setSellingPrice('');
     setReorderPt('');
@@ -300,7 +321,13 @@ export function InventoryView({
 
   const openEditProduct = () => {
     if (!selectedProduct) return;
+    const matchedCat = categories.find(
+      (c) => c.name === selectedProduct.category_name,
+    );
     setProdName(selectedProduct.name);
+    setCatId(matchedCat?.id ?? '');
+    setNewCatName('');
+    setCreatingNewCat(categories.length === 0);
     setUnitCost(selectedProduct.unit_cost ?? '');
     setSellingPrice(selectedProduct.selling_price ?? '');
     setReorderPt(selectedProduct.reorder_point);
@@ -737,11 +764,34 @@ export function InventoryView({
                 />
               </div>
 
-              {modal === 'product' && categories.length > 0 && (
-                <div>
-                  <label className="mb-1 block text-[11px] uppercase tracking-wider text-neutral-400">
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="block text-[11px] uppercase tracking-wider text-neutral-400">
                     Category (Optional)
                   </label>
+                  {categories.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreatingNewCat((v) => !v);
+                        setNewCatName('');
+                      }}
+                      className="cursor-pointer text-[11px] font-medium text-[#4ade80] hover:underline"
+                    >
+                      {creatingNewCat ? 'Choose existing' : '+ New category'}
+                    </button>
+                  )}
+                </div>
+
+                {creatingNewCat || categories.length === 0 ? (
+                  <input
+                    type="text"
+                    value={newCatName}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                    placeholder="Type new category (e.g. Monitors, Cables)"
+                    className="w-full rounded-xl border border-white/[0.08] bg-[#0d0d0d] px-3 py-2 text-white placeholder-neutral-500 outline-none focus:border-[#4ade80]/60"
+                  />
+                ) : (
                   <select
                     value={catId}
                     onChange={(e) => setCatId(e.target.value)}
@@ -754,8 +804,8 @@ export function InventoryView({
                       </option>
                     ))}
                   </select>
-                </div>
-              )}
+                )}
+              </div>
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>

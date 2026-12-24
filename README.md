@@ -3,7 +3,7 @@
   <h1>Beelzebub — Private AI Business Operations Agent</h1>
   <p>
     <strong>Local-first AI operations command center for small retail and distribution businesses</strong><br />
-    Deterministic business math · Multi-tenant PostgreSQL truth · LangGraph + Local Ollama · Human-approved execution
+    Deterministic business math · Multi-tenant PostgreSQL truth · LangGraph + Local Ollama (<code>qwen2.5:1.5b</code>) · Human-approved execution
   </p>
 </div>
 
@@ -11,56 +11,75 @@
 
 ## Why Beelzebub?
 
-Small retail and distribution businesses run on thin margins and messy spreadsheets—yet sending private supplier pricing, stock levels, and customer invoices to external cloud LLM APIs creates serious privacy and accuracy risks.
+Small retail and distribution businesses run on thin margins and messy spreadsheets—yet sending private supplier pricing, purchasing budgets, stock levels, and customer invoices to external cloud LLM APIs creates serious privacy and arithmetic risks.
 
 **Beelzebub solves both:**
-- **100% Private Local AI:** Runs against local **Ollama** (`qwen2.5-coder:1.5b`, fitting comfortably on an 8 GB RAM laptop) with zero business data leaving your machine.
-- **Zero-Hallucination Math:** The LLM never computes totals, taxes, or stock balances. Deterministic Python (`Decimal`) services calculate every quantity, MOQ, pack size, VAT line, and budget limit.
-- **Human-in-the-Loop Safety:** Consequential actions—like purchase orders—are created as version- and SHA-256 hash-pinned drafts (`PENDING_APPROVAL`) and execute only after an authorized `MANAGER` or `OWNER` signs off.
+- **100% Private Local AI:** Uses local **Ollama** (defaulting to **`qwen2.5:1.5b`**, ~1 GB RAM, with live switching to `qwen3:1.7b`, `qwen2.5-coder:1.5b`, etc.) so sensitive business data never leaves your machine.
+- **Zero-Hallucination Math:** The LLM only handles natural-language intent and plain-English briefings. Deterministic Python (`Decimal`) services calculate every stock balance, 30-day sales velocity, MOQ, pack-size multiple, tax line, and budget limit.
+- **Human-in-the-Loop Execution:** Purchase orders are created as version- and SHA-256 hash-pinned drafts (`PENDING_APPROVAL`) and execute only after an authorized `OWNER`, `ADMIN`, or `MANAGER` approves them.
+- **Hybrid Proactive Purchasing:** Whether you ask the agent in natural language or save a new supplier quotation on an at-risk SKU, Beelzebub helps turn real stock gaps into budget-safe draft purchase orders in one click.
 
 ---
 
-## What the Platform Can Do
+## System Architecture & Live Hybrid Deployment
 
-1. **AI Operations Orchestrator (`AI Command`):**
-   - Understands natural-language business requests (e.g., *"I have AED 10,000 available for purchasing this month. Recommend what to reorder considering prices, MOQs, and lead times."*).
-   - Runs a stateful **LangGraph** workflow (`extract_intent` → `gather_business_context` → `build_recommendation_plan` → `verify_policy_and_math` → `explain_and_prepare`).
-   - Includes a **self-correcting policy verifier** that automatically retries with cost-optimized supplier selection if fast-delivery choices exhaust the budget before covering urgent items.
-2. **Inventory & Supplier Intelligence (`Inventory & Suppliers`):**
-   - Tracks on-hand, reserved, and available stock across warehouse locations via append-only `inventory_movements` and row-locked (`SELECT ... FOR UPDATE`) balance updates.
-   - Compares active supplier offers per SKU (unit price, minimum order quantity, pack size rounding, lead time, and preferred supplier status).
-3. **Human Approval Gate & PO Execution (`Approvals & POs`):**
-   - Enforces role-based authorization (`OWNER`, `ADMIN`, `MANAGER` can approve/reject; `STAFF` cannot).
-   - Pins each `ApprovalRequest` to an exact PO `version` and canonical SHA-256 `content_hash`—any modification after submission automatically invalidates stale approvals.
-   - Executes approved POs into `RECORDED` status and receives ordered stock directly into warehouse balances.
-4. **Invoice & Cash-Flow Monitoring (`Invoices`):**
-   - Detects overdue customer invoices in the business's configured timezone (`Asia/Dubai`), computes outstanding balances dynamically from payment records, and blocks overpayments or payments on cancelled invoices.
-5. **Traceable Workflow & Audit History (`Audit History`):**
-   - Persists every LangGraph run (`workflows`, `workflow_events`) and consequential business mutation (`audit_logs`) with actor type (`USER`, `AGENT`, `SYSTEM`) and state snapshots.
+Beelzebub separates the **public static web UI** from the **private local backend & AI engine**:
+
+```text
+Browser (Cloudflare Pages: *.pages.dev)
+   │
+   ▼  HTTPS (Tailscale Funnel: https://<machine>.<tailnet>.ts.net)
+FastAPI Backend (Local Laptop · 127.0.0.1:8000)
+   ├── Auth & Tenant Isolation ──► JWT + Composite Business FKs
+   ├── LangGraph Orchestrator  ──► Local Ollama (qwen2.5:1.5b) + PostgresSaver Checkpoints
+   ├── Deterministic Services  ──► Inventory Velocity, Supplier Ranking, Budget Optimizer, Invoices
+   └── PostgreSQL 16 (Docker)  ──► 20 Tables + Append-Only Movements + Immutable Audit Logs
+```
 
 ---
 
-## How We Built It
+## How Every Page Works
+
+Once signed in, every screen shares a live **5-card KPI header** (**Low / At-Risk SKUs**, **Active Suppliers**, **Pending Approvals**, **Overdue Receivables**, and an inline-editable **Purchasing Budget**) plus a multi-business workspace switcher and team management modal.
+
+### 1. Sign In & Business Onboarding
+- Supports both **Sign In** and **Create Account + Business** (setting business name, currency such as `AED`, `USD`, `EUR`, or `INR`, and optional starting **Purchasing Budget**).
+- Includes show/hide password toggle and one-click **Demo Account** quick-fill buttons (`Owner`, `Manager`, `Staff`) for `Gulf Spark Electronics LLC`.
+
+### 2. Command (LangGraph AI Operations Orchestrator)
+- **Live SSE Streaming & Multi-Turn Memory:** Streams each LangGraph node step (`extract_intent` → `gather_business_context` → `build_recommendation_plan` → `verify_policy_and_math` → `stream_briefing`) backed by PostgreSQL thread checkpoints (`PostgresSaver`), so follow-ups like excluding a supplier remember prior context.
+- **Saved Budget Awareness:** Uses your company's saved **Purchasing Budget** automatically when you ask for reorder help without specifying an amount, or lets a typed budget in chat override it for that run.
+- **Bounded Policy Verifier Loop:** Checks budget limits, MOQs, and pack sizes; if urgent items were dropped under a tight budget, it automatically retries with cost-optimized supplier selection.
+- **Plain-English Briefings & Cards:** Conversational queries (like *"What should I do now?"*) return clear operational next steps naming products (`Name (SKU)`), missing-supplier alerts, demand warnings, proposed PO breakdowns, and excluded items.
+
+### 3. Inventory & Suppliers
+- **30-Day Sales Demand Forecasting:** Computes average daily sales (`STOCK_SOLD` over 30 days) and **Days Left** (`available / daily_sales`), automatically flagging `OUT_OF_STOCK`, `LOW_STOCK`, and `LEAD_TIME_RISK` (when days of stock left are fewer than the fastest supplier lead time).
+- **Full Catalog Management:** Add/edit **Products** (with inline **+ New category** creation so new businesses can define categories on the fly), add **Suppliers**, and create/update **Supplier Offers** (unit price, MOQ, pack size, lead time, availability).
+- **Proactive 1-Click `Generate Draft PO`:** When inspecting any at-risk SKU (`OUT_OF_STOCK`, `LOW_STOCK`, or `LEAD_TIME_RISK`), eligible **Supplier Offers** immediately provide a 1-click **`Generate Draft PO`** button that respects MOQ, pack size, and your saved **Purchasing Budget** and queues the PO straight into **Approvals & POs**.
+- **Append-Only Stock Ledger:** Record `STOCK_RECEIVED`, `STOCK_SOLD`, `STOCK_RESERVED`, `STOCK_RELEASED`, or `STOCK_ADJUSTMENT` movements with row-level database locking (`SELECT ... FOR UPDATE`).
+
+### 4. Approvals & POs
+- **Role-Based Sign-Off:** `OWNER`, `ADMIN`, and `MANAGER` can approve or reject pending purchase orders; `STAFF` is blocked (`403` / rule enforcement).
+- **SHA-256 Version & Tamper Protection:** Each `ApprovalRequest` locks onto an exact PO `version` and canonical `content_hash`. Editing quantities on a PO bumps `version`, marks stale pending approvals `INVALIDATED`, and sets the PO to `REQUIRES_REVIEW` until re-submitted.
+- **Controlled Stock Execution:** Clicking **`Execute & Receive Stock`** transitions an approved PO to `RECORDED` and writes `STOCK_RECEIVED` movements directly into warehouse balances.
+
+### 5. Invoices
+- Create **Customers** and **Customer Invoices**, filter **All** vs. **Overdue** invoices (computed in each business's timezone), and record partial or full payments while blocking overpayments or cancelled-invoice payments.
+
+### 6. Audit History
+- Displays every **LangGraph Workflow** trace (status, thread ID, step events) alongside the immutable **Audit Log** timeline recording `USER` and `AGENT` mutations across inventory, budgets, POs, approvals, and team changes.
+
+---
+
+## Technology Stack
 
 | Layer | Technology |
 |---|---|
-| **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4, `motion/react`, React Bits (`DotField`, `Aurora`, `BlurText`, `CountUp`, `SpotlightCard`) |
-| **Backend API** | FastAPI, Pydantic v2, PyJWT, Argon2 (`pwdlib`) |
-| **Agent Orchestration** | LangGraph (`StateGraph`), `langchain-ollama` (`qwen2.5-coder:1.5b` via local Ollama) |
-| **Database & Migrations** | PostgreSQL 16 (Docker), SQLAlchemy 2.x, Alembic (20 application tables with multi-tenant composite foreign keys) |
-| **Testing** | Pytest (45 automated schema, service, API, and workflow tests) |
-
-### Architecture Overview
-
-```text
-Business Owner (React UI)
-   │
-   ▼  JWT + Multi-Tenant Business Isolation (FastAPI)
-LangGraph Agent Orchestrator (Local Ollama 1.5B)
-   ├── Validated Tools ──► Deterministic Python Services (Decimal math + Row Locking)
-   ├── Policy Verifier ──► Bounded Self-Correction Loop (Budget, MOQ, Pack Size)
-   └── Approval Gate   ──► Version + SHA-256 Hash Lock in PostgreSQL 16
-```
+| **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4, `motion/react`, React Bits (`DotField`, `Aurora`, `BlurText`, `CountUp`, `SpecularButton`) |
+| **Backend API** | Python 3.12, FastAPI, Pydantic v2, PyJWT, Argon2 (`pwdlib`) |
+| **AI & Orchestration** | LangGraph (`StateGraph`), `langgraph-checkpoint-postgres`, `langchain-ollama` (`qwen2.5:1.5b` default) |
+| **Database** | PostgreSQL 16 (Docker, port `55432`), SQLAlchemy 2.x, Alembic (composite multi-tenant FKs) |
+| **Testing** | Pytest (47 automated schema, service, API, and workflow tests) & `oxlint` |
 
 ---
 
@@ -69,25 +88,34 @@ LangGraph Agent Orchestrator (Local Ollama 1.5B)
 ### Prerequisites
 - **Python 3.12+**
 - **Node.js 20+** and **npm**
-- **Docker Desktop** (for PostgreSQL 16)
-- **Ollama** installed locally (`ollama pull qwen2.5-coder:1.5b`)
+- **Docker Desktop**
+- **Ollama** installed locally with a small 1.5B–1.7B model pulled:
+  ```powershell
+  ollama pull qwen2.5:1.5b
+  ```
+  *(Optional additional models detected automatically in the UI dropdown: `qwen3:1.7b`, `qwen2.5-coder:1.5b`.)*
 
-### 1. Configure Environment
-Copy `.env.example` to `.env` and set your local passwords/secret:
+### 1. Configure `.env`
 ```powershell
 Copy-Item .env.example .env
 ```
-Make sure `DATABASE_URL` uses port **`55432`** (matching `docker-compose.yml`) and `POSTGRES_PASSWORD` matches the password in `DATABASE_URL`.
+Edit `.env` to set:
+- `POSTGRES_PASSWORD` and matching password in `DATABASE_URL` (port **`55432`**).
+- `SECRET_KEY` — generate a secure random key:
+  ```powershell
+  .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(48))"
+  ```
+- `LLM_MODEL=qwen2.5:1.5b` (default).
 
-### 2. Start PostgreSQL & Apply Migrations
+### 2. Start PostgreSQL & Apply Alembic Migrations
 ```powershell
 docker compose up -d
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 .\.venv\Scripts\python.exe -m alembic -c backend\alembic.ini upgrade head
 ```
 
-### 3. Seed Demo Electronics Distributor Data
-Seeds **Gulf Spark Electronics LLC** (8 products, 4 suppliers, overdue/paid invoices, and 3 role-based demo users):
+### 3. Seed Demo Data (Optional)
+Seeds **Gulf Spark Electronics LLC** (8 SKUs, 30-day sales history, 4 suppliers, overdue/paid invoices, and 3 demo role accounts):
 ```powershell
 Push-Location backend
 ..\.venv\Scripts\python.exe -m app.db.seed
@@ -98,9 +126,10 @@ Pop-Location
 Ensure Ollama is running (`http://localhost:11434`), then start FastAPI:
 ```powershell
 Push-Location backend
-..\.venv\Scripts\uvicorn.exe app.main:app --reload
+..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+Pop-Location
 ```
-API docs will be available at `http://127.0.0.1:8000/docs`.
+API docs are available locally at `http://127.0.0.1:8000/docs`.
 
 ### 5. Start the Frontend (Terminal 2)
 ```powershell
@@ -112,25 +141,65 @@ Open **`http://localhost:5173`**.
 
 ---
 
-## Demo Accounts (`Gulf Spark Electronics LLC`)
+## Hybrid Cloud Deployment (Cloudflare Pages + Tailscale Funnel)
 
-All demo users share the password `DemoPass123!` (with one-click quick-fill buttons on the sign-in screen):
+Because PostgreSQL and Ollama run privately on your machine, you can deploy the static frontend globally on **Cloudflare Pages** (free tier, commercial-friendly, unlimited static bandwidth) and expose your local FastAPI server over a permanent HTTPS URL via **Tailscale Funnel**:
 
-| Role | Email | Permissions |
-|---|---|---|
-| **Owner** | `owner@gulfspark.ae` | Full access: run AI workflows, approve/reject POs, execute POs & receive stock |
-| **Manager** | `manager@gulfspark.ae` | Run AI workflows, manage inventory/invoices, approve/reject POs |
-| **Staff** | `staff@gulfspark.ae` | Manage stock & draft POs; blocked from approving POs (RBAC enforced) |
+1. **Expose Local Backend via Tailscale Funnel (Admin PowerShell):**
+   - Enable **MagicDNS**, **HTTPS**, and **Funnel** in the Tailscale Admin Console.
+   - Start Funnel persistently on port `8000`:
+     ```powershell
+     tailscale funnel --bg 8000
+     tailscale funnel status
+     ```
+   - This gives a permanent URL such as `https://<your-machine>.<your-tailnet>.ts.net` (pause anytime with `tailscale funnel --https=443 off`, or switch to `tailscale serve --bg 8000` for private-tailnet-only access).
+
+2. **Deploy Frontend to Cloudflare Pages:**
+   - Connect your GitHub repository under **Workers & Pages → Create → Pages**.
+   - **Root directory:** `frontend`
+   - **Build command:** `npm run build`
+   - **Build output directory:** `dist`
+   - **Environment variable:** `VITE_API_BASE` = `https://<your-machine>.<your-tailnet>.ts.net`
+
+3. **Allow Your Deployed Frontend in `.env`:**
+   Update `CORS_ORIGINS` in `.env` (no trailing `/`) and restart `uvicorn`:
+   ```env
+   CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,https://<your-project>.pages.dev
+   ```
 
 ---
 
-## Running Tests
+## Inspecting PostgreSQL Visually (DBeaver / CLI)
+
+Connect with **DBeaver**, **pgAdmin**, or VS Code using:
+- **Host:** `127.0.0.1` · **Port:** `55432` · **Database:** `beelzebub` · **User:** `beelzebub` · **Password:** `POSTGRES_PASSWORD` from `.env`
+
+Or open `psql` directly inside Docker:
+```powershell
+docker exec -it beelzebub-db psql -U beelzebub -d beelzebub
+```
+
+---
+
+## Demo Accounts (`Gulf Spark Electronics LLC`)
+
+Password for all demo accounts: `DemoPass123!`
+
+| Role | Email | Capabilities |
+|---|---|---|
+| **Owner** | `owner@gulfspark.ae` | Full workspace control, budget updates, AI workflows, PO approvals & stock execution |
+| **Manager** | `manager@gulfspark.ae` | AI workflows, inventory/offers/invoices, PO approvals |
+| **Staff** | `staff@gulfspark.ae` | Stock movements & draft POs; blocked from approvals and budget edits (RBAC enforced) |
+
+---
+
+## Running Verification Tests
 
 ```powershell
-# Backend schema, business services, API auth, and agent workflow tests
+# Backend schema, multi-tenant isolation, services, API & LangGraph tests (47 tests)
 .\.venv\Scripts\python.exe -m pytest backend\tests -v
 
-# Frontend typecheck, build, and lint
+# Frontend TypeScript check, Vite build & oxlint
 Push-Location frontend
 npm run build
 npm run lint
@@ -143,7 +212,7 @@ Pop-Location
 
 ```text
 Beelzebub-AI-Business-Operations-Agent/
-├── assests/                 # Brand logo assets
+├── assests/                 # Transparent brand logo assets
 ├── backend/
 │   ├── app/
 │   │   ├── api/             # FastAPI routers & JWT/tenant dependencies
@@ -153,11 +222,11 @@ Beelzebub-AI-Business-Operations-Agent/
 │   │   ├── schemas/         # Pydantic request/response contracts
 │   │   ├── services/        # Deterministic inventory, supplier, PO, approval & invoice logic
 │   │   ├── tools/           # Validated agent tools wrapping services
-│   │   └── workflows/       # LangGraph orchestrator & local Ollama integration
-│   ├── migrations/          # Alembic database migrations
-│   └── tests/               # Pytest suite (45 tests)
-├── docs/                    # Product requirements, architecture, DB design & ADRs
-├── frontend/                # React + Vite + TypeScript + Tailwind + React Bits UI
+│   │   └── workflows/       # LangGraph orchestrator, SSE streaming & local Ollama integration
+│   ├── migrations/          # Alembic database migrations (head: c4a91f7e2d01)
+│   └── tests/               # Pytest suite (47 tests)
+├── docs/                    # Architecture & design documentation
+├── frontend/                # React 19 + Vite + TypeScript + Tailwind v4 + React Bits UI
 ├── docker-compose.yml       # PostgreSQL 16 container (port 55432)
 └── .env.example             # Environment configuration template
 ```
