@@ -472,6 +472,22 @@ export const api = {
       token,
     ),
 
+  quickDraftPo: (
+    token: string,
+    businessId: string,
+    productId: string,
+    supplierId: string,
+  ) =>
+    request<{
+      purchase_order: { id: string; po_number: string; total_amount: string; currency_code: string };
+      approval_request: { id: string; status: string };
+      message: string;
+    }>(
+      `/api/v1/businesses/${businessId}/products/${productId}/quick-po`,
+      { method: 'POST', body: JSON.stringify({ supplier_id: supplierId }) },
+      token,
+    ),
+
   purchaseOrders: (token: string, businessId: string) =>
     request<PurchaseOrderDetail[]>(
       `/api/v1/businesses/${businessId}/purchase-orders`,

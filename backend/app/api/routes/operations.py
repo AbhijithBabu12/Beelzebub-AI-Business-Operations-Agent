@@ -48,6 +48,8 @@ from app.schemas.operations import (
     PurchaseOrderDetailOut,
     PurchaseOrderOut,
     PurchaseOrderWithItemsOut,
+    QuickDraftPORequest,
+    QuickDraftPOResponse,
     RecordInvoicePaymentRequest,
     ReorderRecommendationRequest,
     StockMovementRequest,
@@ -72,6 +74,7 @@ from app.services import (
     get_low_stock_products,
     list_invoices,
     list_overdue_invoices,
+    plan_quick_draft_po_for_product,
     recommend_reorders_within_budget,
     record_invoice_payment,
     record_stock_movement,
@@ -606,6 +609,47 @@ def get_product_suppliers(
         prioritize_lead_time=prioritize_lead_time,
     )
     return [SupplierOfferOut(**asdict(offer)) for offer in offers]
+
+
+@router.post("/products/{product_id}/quick-po", response_model=QuickDraftPOResponse)
+def post_quick_draft_po(
+    product_id: uuid.UUID,
+    payload: QuickDraftPORequest,
+    ctx: BusinessContext = Depends(get_business_context),
+    db: Session = Depends(get_db),
+) -> QuickDraftPOResponse:
+    line, note = plan_quick_draft_po_for_product(
+        db,
+        business_id=ctx.business.id,
+        product_id=product_id,
+        supplier_id=payload.supplier_id,
+    )
+    po = create_purchase_order_draft(
+        db,
+        business_id=ctx.business.id,
+        supplier_id=payload.supplier_id,
+        items=[line],
+        created_by=ctx.user.id,
+        notes=note,
+        actor_type="USER",
+    )
+    approval_req = submit_po_for_approval(
+        db,
+        business_id=ctx.business.id,
+        purchase_order_id=po.id,
+        requested_by=ctx.user.id,
+    )
+    db.commit()
+    db.refresh(po)
+    db.refresh(approval_req)
+    return QuickDraftPOResponse(
+        purchase_order=PurchaseOrderOut.model_validate(po),
+        approval_request=ApprovalRequestOut.model_validate(approval_req),
+        message=(
+            f"Prepared {po.po_number} for {line.quantity} unit(s) "
+            f"({po.currency_code} {po.total_amount:,.2f}) and queued for approval."
+        ),
+    )
 
 
 @router.post("/purchasing/recommendations", response_model=BudgetRecommendationPlanOut)

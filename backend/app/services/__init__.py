@@ -20,6 +20,7 @@ from app.services.purchasing_service import (
     PurchaseOrderLineInput,
     compute_po_content_hash,
     create_purchase_order_draft,
+    plan_quick_draft_po_for_product,
     recommend_reorders_within_budget,
     update_purchase_order_items,
 )
@@ -38,6 +39,7 @@ __all__ = [
     "create_purchase_order_draft",
     "decide_approval",
     "execute_approved_purchase_order",
+    "plan_quick_draft_po_for_product",
     "get_inventory_product_positions",
     "get_invoice_summary",
     "get_low_stock_products",

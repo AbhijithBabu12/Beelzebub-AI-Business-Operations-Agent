@@ -248,6 +248,10 @@ class UpdatePurchaseOrderRequest(BaseModel):
     notes: str | None = None
 
 
+class QuickDraftPORequest(BaseModel):
+    supplier_id: uuid.UUID
+
+
 class PurchaseOrderOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -275,6 +279,12 @@ class ApprovalRequestOut(BaseModel):
     status: str
     requested_at: datetime
     resolved_at: datetime | None
+
+
+class QuickDraftPOResponse(BaseModel):
+    purchase_order: PurchaseOrderOut
+    approval_request: ApprovalRequestOut
+    message: str
 
 
 class ApprovalDecisionRequest(BaseModel):

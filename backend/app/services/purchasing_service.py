@@ -20,6 +20,7 @@ from app.models import (
 from app.services.inventory_service import (
     BusinessRuleError,
     NotFoundError,
+    get_inventory_product_positions,
     get_low_stock_products,
 )
 from app.services.supplier_service import (
@@ -426,6 +427,68 @@ def create_purchase_order_draft(
     return po
 
 
+def plan_quick_draft_po_for_product(
+    db: Session,
+    *,
+    business_id: uuid.UUID,
+    product_id: uuid.UUID,
+    supplier_id: uuid.UUID,
+    tax_rate: Decimal = DEFAULT_TAX_RATE,
+) -> tuple[PurchaseOrderLineInput, str]:
+    """Compute a budget-, MOQ-, and pack-valid PO line from an eligible supplier offer."""
+    business = db.scalar(select(Business).where(Business.id == business_id))
+    if business is None:
+        raise NotFoundError(f"Business {business_id} not found.")
+
+    positions = get_inventory_product_positions(db, business_id)
+    pos = next((item for item in positions if item.product_id == product_id), None)
+    if pos is None:
+        raise NotFoundError("Product not found for this business.")
+
+    deficit = pos.target_stock_quantity - pos.available_quantity
+    desired = deficit if deficit > Decimal("0") else Decimal("1")
+
+    offers = compare_suppliers_for_product(
+        db,
+        business_id,
+        product_id,
+        desired,
+    )
+    offer = next((o for o in offers if o.supplier_id == supplier_id), None)
+    if offer is None:
+        raise BusinessRuleError(
+            "No eligible active offer from this supplier for the selected product."
+        )
+
+    order_qty = offer.order_quantity
+    note = f"Proactive restock draft from supplier offer ({offer.supplier_name})."
+
+    if business.purchasing_budget is not None:
+        budget = _quantize_money(business.purchasing_budget)
+        fitted = _fit_offer_to_budget(offer, budget, tax_rate)
+        if fitted is None:
+            min_total = _quantize_money(
+                offer.minimum_order_quantity * offer.unit_price * (Decimal("1") + tax_rate)
+            )
+            raise BusinessRuleError(
+                f"Saved purchasing budget ({business.currency_code} {budget:,.2f}) is below "
+                f"the minimum MOQ order total ({business.currency_code} {min_total:,.2f} incl. tax)."
+            )
+        order_qty, _sub, _tx, _tot, fitted_note = fitted
+        if fitted_note:
+            note = f"{note} {fitted_note}"
+
+    return (
+        PurchaseOrderLineInput(
+            product_id=product_id,
+            quantity=order_qty,
+            unit_price=offer.unit_price,
+            tax_rate=tax_rate,
+        ),
+        note,
+    )
+
+
 def update_purchase_order_items(
     db: Session,
     *,
@@ -550,3 +613,65 @@ def update_purchase_order_items(
     )
     db.flush()
     return po
+
+
+def plan_quick_draft_po_for_product(
+    db: Session,
+    *,
+    business_id: uuid.UUID,
+    product_id: uuid.UUID,
+    supplier_id: uuid.UUID,
+    tax_rate: Decimal = DEFAULT_TAX_RATE,
+) -> tuple[PurchaseOrderLineInput, str]:
+    """Compute a budget-, MOQ-, and pack-valid PO line from an eligible supplier offer."""
+    business = db.scalar(select(Business).where(Business.id == business_id))
+    if business is None:
+        raise NotFoundError(f"Business {business_id} not found.")
+
+    positions = get_inventory_product_positions(db, business_id)
+    pos = next((item for item in positions if item.product_id == product_id), None)
+    if pos is None:
+        raise NotFoundError("Product not found for this business.")
+
+    deficit = pos.target_stock_quantity - pos.available_quantity
+    desired = deficit if deficit > Decimal("0") else Decimal("1")
+
+    offers = compare_suppliers_for_product(
+        db,
+        business_id,
+        product_id,
+        desired,
+    )
+    offer = next((o for o in offers if o.supplier_id == supplier_id), None)
+    if offer is None:
+        raise BusinessRuleError(
+            "No eligible active offer from this supplier for the selected product."
+        )
+
+    order_qty = offer.order_quantity
+    note = f"Proactive restock draft from supplier offer ({offer.supplier_name})."
+
+    if business.purchasing_budget is not None:
+        budget = _quantize_money(business.purchasing_budget)
+        fitted = _fit_offer_to_budget(offer, budget, tax_rate)
+        if fitted is None:
+            min_total = _quantize_money(
+                offer.minimum_order_quantity * offer.unit_price * (Decimal("1") + tax_rate)
+            )
+            raise BusinessRuleError(
+                f"Saved purchasing budget ({business.currency_code} {budget:,.2f}) is below "
+                f"the minimum MOQ order total ({business.currency_code} {min_total:,.2f} incl. tax)."
+            )
+        order_qty, _sub, _tx, _tot, fitted_note = fitted
+        if fitted_note:
+            note = f"{note} {fitted_note}"
+
+    return (
+        PurchaseOrderLineInput(
+            product_id=product_id,
+            quantity=order_qty,
+            unit_price=offer.unit_price,
+            tax_rate=tax_rate,
+        ),
+        note,
+    )

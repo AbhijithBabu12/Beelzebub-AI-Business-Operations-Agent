@@ -358,6 +358,16 @@ def test_registration_business_creation_invites_and_catalog_crud(api_context) ->
     )
     assert offer.status_code == 201, offer.text
 
+    # Proactive 1-click quick Draft PO from the saved supplier offer (fits saved 15,000 budget)
+    quick_po = client.post(
+        f"/api/v1/businesses/{biz_id}/products/{prod_id}/quick-po",
+        headers=headers,
+        json={"supplier_id": sup.json()["id"]},
+    )
+    assert quick_po.status_code == 200, quick_po.text
+    assert quick_po.json()["purchase_order"]["status"] == "PENDING_APPROVAL"
+    assert quick_po.json()["approval_request"]["status"] == "PENDING"
+
     cust = client.post(
         f"/api/v1/businesses/{biz_id}/customers",
         headers=headers,

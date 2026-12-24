@@ -1,5 +1,16 @@
-import { useState, type FormEvent } from 'react';
-import { Boxes, Edit3, Plus, PlusCircle, Tag, Truck } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Boxes,
+  CheckCircle2,
+  Edit3,
+  FileCheck2,
+  Plus,
+  PlusCircle,
+  Tag,
+  Truck,
+} from 'lucide-react';
 import {
   api,
   type InventoryProduct,
@@ -16,11 +27,13 @@ interface InventoryViewProps {
   token: string;
   businessId: string;
   currencyCode: string;
+  purchasingBudget: string | null;
   defaultLocationId: string | null;
   products: InventoryProduct[];
   categories: ProductCategory[];
   suppliers: SupplierSummary[];
   onRefresh: () => Promise<void>;
+  onOpenApprovals: () => void;
   onToast: (kind: 'success' | 'error', text: string) => void;
 }
 
@@ -30,18 +43,31 @@ export function InventoryView({
   token,
   businessId,
   currencyCode,
+  purchasingBudget,
   defaultLocationId,
   products,
   categories,
   suppliers,
   onRefresh,
+  onOpenApprovals,
   onToast,
 }: InventoryViewProps) {
-  const [selectedProduct, setSelectedProduct] = useState<InventoryProduct | null>(
-    products[0] ?? null,
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(
+    products[0]?.product_id ?? null,
   );
+  const selectedProduct =
+    products.find((p) => p.product_id === selectedProductId) ?? products[0] ?? null;
+
   const [offers, setOffers] = useState<SupplierOffer[]>([]);
   const [loadingOffers, setLoadingOffers] = useState(false);
+  const [creatingPoSupplierId, setCreatingPoSupplierId] = useState<string | null>(null);
+  const [justSavedOfferProdId, setJustSavedOfferProdId] = useState<string | null>(null);
+  const [quickPoResult, setQuickPoResult] = useState<{
+    productId: string;
+    poNumber: string;
+    totalAmount: string;
+    currencyCode: string;
+  } | null>(null);
 
   const [movementType, setMovementType] = useState('STOCK_RECEIVED');
   const [qtyChange, setQtyChange] = useState('');
@@ -75,26 +101,82 @@ export function InventoryView({
   const [offerLead, setOfferLead] = useState('');
   const [offerStatus, setOfferStatus] = useState('AVAILABLE');
 
-  const handleInspectProduct = async (prod: InventoryProduct) => {
-    setSelectedProduct(prod);
-    triggerHaptic('light');
+  const activeProdId = selectedProduct?.product_id ?? null;
+  const activeDesiredQty = selectedProduct
+    ? String(
+        Math.max(
+          1,
+          Number(selectedProduct.target_stock_quantity) -
+            Number(selectedProduct.available_quantity),
+        ),
+      )
+    : '1';
+
+  useEffect(() => {
+    if (!activeProdId) return;
+    let cancelled = false;
+    api
+      .compareSuppliers(token, businessId, activeProdId, activeDesiredQty)
+      .then((data) => {
+        if (!cancelled) {
+          setOffers(data);
+          setLoadingOffers(false);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setLoadingOffers(false);
+          onToast('error', err instanceof Error ? err.message : 'Failed to load suppliers');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDesiredQty, activeProdId, businessId, onToast, suppliers.length, token]);
+
+  const refreshSelectedOffers = (prodId: string, desired: string) => {
     setLoadingOffers(true);
+    void api
+      .compareSuppliers(token, businessId, prodId, desired)
+      .then((data) => setOffers(data))
+      .catch((err) =>
+        onToast('error', err instanceof Error ? err.message : 'Failed to load suppliers'),
+      )
+      .finally(() => setLoadingOffers(false));
+  };
+
+  const handleInspectProduct = async (prod: InventoryProduct) => {
+    setSelectedProductId(prod.product_id);
+    setQuickPoResult(null);
+    triggerHaptic('light');
+  };
+
+  const handleQuickDraftPo = async (offer: SupplierOffer) => {
+    if (!selectedProduct) return;
+    setCreatingPoSupplierId(offer.supplier_id);
+    triggerHaptic('medium');
     try {
-      const desired = Math.max(
-        1,
-        Number(prod.target_stock_quantity) - Number(prod.available_quantity),
-      );
-      const data = await api.compareSuppliers(
+      const res = await api.quickDraftPo(
         token,
         businessId,
-        prod.product_id,
-        String(desired),
+        selectedProduct.product_id,
+        offer.supplier_id,
       );
-      setOffers(data);
+      setQuickPoResult({
+        productId: selectedProduct.product_id,
+        poNumber: res.purchase_order.po_number,
+        totalAmount: res.purchase_order.total_amount,
+        currencyCode: res.purchase_order.currency_code,
+      });
+      setJustSavedOfferProdId(null);
+      triggerHaptic('success');
+      onToast('success', res.message);
+      await onRefresh();
     } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Failed to load suppliers');
+      triggerHaptic('error');
+      onToast('error', err instanceof Error ? err.message : 'Could not create Draft PO');
     } finally {
-      setLoadingOffers(false);
+      setCreatingPoSupplierId(null);
     }
   };
 
@@ -161,16 +243,36 @@ export function InventoryView({
         });
         onToast('success', `Added supplier ${supName}`);
       } else if (modal === 'offer') {
+        const targetProductId = offerProdId || products[0]?.product_id || '';
         await api.upsertSupplierOffer(token, businessId, {
           supplier_id: offerSupId || suppliers[0]?.id,
-          product_id: offerProdId || products[0]?.product_id,
+          product_id: targetProductId,
           unit_price: offerPrice,
           minimum_order_quantity: offerMoq || '1',
           pack_size: offerPack || '1',
           lead_time_days: Number(offerLead || 3),
           availability_status: offerStatus,
         });
+        setSelectedProductId(targetProductId);
+        setJustSavedOfferProdId(targetProductId);
+        setQuickPoResult(null);
         onToast('success', 'Saved supplier offer');
+        await onRefresh();
+        const refreshedProd =
+          products.find((p) => p.product_id === targetProductId) ?? selectedProduct;
+        const desired = refreshedProd
+          ? String(
+              Math.max(
+                1,
+                Number(refreshedProd.target_stock_quantity) -
+                  Number(refreshedProd.available_quantity),
+              ),
+            )
+          : '1';
+        refreshSelectedOffers(targetProductId, desired);
+        triggerHaptic('success');
+        setModal(null);
+        return;
       }
       triggerHaptic('success');
       setModal(null);
@@ -209,6 +311,12 @@ export function InventoryView({
   const activeLabel = selectedProduct
     ? `${selectedProduct.name} (${selectedProduct.sku})`
     : '';
+  const needsRestock = Boolean(
+    selectedProduct &&
+      (selectedProduct.is_out_of_stock ||
+        selectedProduct.is_low_stock ||
+        selectedProduct.demand_risk !== 'HEALTHY'),
+  );
 
   return (
     <div className="space-y-6">
@@ -384,28 +492,111 @@ export function InventoryView({
               </div>
             ) : (
               <div className="space-y-2.5">
-                {offers.map((offer) => (
-                  <div
-                    key={offer.supplier_product_id}
-                    className="amicro-stage rounded-2xl p-3 text-xs"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-white">{offer.supplier_name}</span>
-                      <StatusBadge status={offer.availability_status} />
+                {selectedProduct &&
+                  quickPoResult?.productId === selectedProduct.product_id && (
+                    <div className="rounded-2xl border border-[#4ade80]/35 bg-[#4ade80]/10 p-3 text-xs">
+                      <div className="flex items-center gap-1.5 font-semibold text-[#4ade80]">
+                        <CheckCircle2 className="size-3.5 shrink-0" />
+                        <span>
+                          {quickPoResult.poNumber} queued for approval (
+                          {Number(quickPoResult.totalAmount).toLocaleString()}{' '}
+                          {quickPoResult.currencyCode})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic('light');
+                          onOpenApprovals();
+                        }}
+                        className="mt-2 inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-white underline-offset-2 hover:text-[#4ade80] hover:underline"
+                      >
+                        <span>Review in Approvals & POs</span>
+                        <ArrowRight className="size-3" />
+                      </button>
                     </div>
-                    <div className="mt-1.5 grid grid-cols-2 gap-1 text-neutral-400">
-                      <span>
-                        Price:{' '}
-                        <strong className="text-[#4ade80]">
-                          {Number(offer.unit_price).toFixed(2)} {currencyCode}
-                        </strong>
-                      </span>
-                      <span>Lead time: {offer.lead_time_days}d</span>
-                      <span>MOQ: {Number(offer.minimum_order_quantity)}</span>
-                      <span>Pack: {Number(offer.pack_size)}</span>
+                  )}
+
+                {selectedProduct && needsRestock && (
+                  <div className="rounded-2xl border border-[#facc15]/30 bg-[#facc15]/10 p-3 text-xs text-[#fef08a]">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-[#facc15]" />
+                      <div>
+                        <div className="font-semibold">
+                          {justSavedOfferProdId === selectedProduct.product_id
+                            ? 'Offer saved for at-risk stock'
+                            : 'Restock recommended'}
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-[#fef08a]/85">
+                          {selectedProduct.name} is{' '}
+                          {selectedProduct.demand_risk.replace(/_/g, ' ').toLowerCase()}.{' '}
+                          {purchasingBudget !== null
+                            ? `Using your ${currencyCode} ${Number(purchasingBudget).toLocaleString()} saved purchasing budget.`
+                            : 'Click Generate Draft PO below to order at target stock / MOQ.'}
+                        </p>
+                      </div>
                     </div>
                   </div>
-                ))}
+                )}
+
+                {offers.map((offer) => {
+                  const minTotalWithTax =
+                    Number(offer.minimum_order_quantity) * Number(offer.unit_price) * 1.05;
+                  const budgetTooLow =
+                    purchasingBudget !== null && Number(purchasingBudget) < minTotalWithTax;
+
+                  return (
+                    <div
+                      key={offer.supplier_product_id}
+                      className="amicro-stage rounded-2xl p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-white">{offer.supplier_name}</span>
+                        <StatusBadge status={offer.availability_status} />
+                      </div>
+                      <div className="mt-1.5 grid grid-cols-2 gap-1 text-neutral-400">
+                        <span>
+                          Price:{' '}
+                          <strong className="text-[#4ade80]">
+                            {Number(offer.unit_price).toFixed(2)} {currencyCode}
+                          </strong>
+                        </span>
+                        <span>Lead time: {offer.lead_time_days}d</span>
+                        <span>MOQ: {Number(offer.minimum_order_quantity)}</span>
+                        <span>Pack: {Number(offer.pack_size)}</span>
+                      </div>
+
+                      {needsRestock && (
+                        <div className="mt-2.5 border-t border-white/[0.06] pt-2.5">
+                          {budgetTooLow ? (
+                            <p className="text-[11px] text-amber-300">
+                              Saved budget ({currencyCode}{' '}
+                              {Number(purchasingBudget).toLocaleString()}) is below MOQ minimum (~
+                              {currencyCode} {Math.ceil(minTotalWithTax).toLocaleString()} incl.
+                              tax).
+                            </p>
+                          ) : (
+                            <MotionButton
+                              type="button"
+                              variant="primary"
+                              size="xs"
+                              status={
+                                creatingPoSupplierId === offer.supplier_id ? 'loading' : 'idle'
+                              }
+                              icon={<FileCheck2 className="size-3.5" />}
+                              onClick={() => void handleQuickDraftPo(offer)}
+                              className="w-full rounded-xl"
+                            >
+                              {creatingPoSupplierId === offer.supplier_id
+                                ? 'Generating Draft PO...'
+                                : 'Generate Draft PO'}
+                            </MotionButton>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

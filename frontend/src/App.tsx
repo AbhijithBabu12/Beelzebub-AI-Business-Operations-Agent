@@ -701,11 +701,15 @@ export function App() {
                   token={token}
                   businessId={businessId}
                   currencyCode={activeBusiness.currency_code}
+                  purchasingBudget={
+                    overview?.purchasing_budget ?? activeBusiness.purchasing_budget ?? null
+                  }
                   defaultLocationId={overview?.default_location_id ?? null}
                   products={products}
                   categories={categories}
                   suppliers={suppliers}
                   onRefresh={() => loadWorkspaceData(token, businessId)}
+                  onOpenApprovals={() => setActiveTab('approvals')}
                   onToast={showToast}
                 />
               )}
